@@ -1,6 +1,6 @@
 # FyyApik
 
-A Flask/Jinja school and wallet prototype with a student/nasabah portal and a separate Admin portal. **Siswa and Nasabah are the same account identity**: `/` is the default Siswa/Nasabah login, while `/admin` remains a separate admin login/dashboard.
+A Flask/Jinja school and wallet prototype with a student/nasabah portal and a separate Admin portal. **Siswa and Nasabah are the same account identity**: `/` is the Siswa/Nasabah login, while `/admin/login` is the separate Admin login. Authenticated users land on their role-specific dashboard.
 
 ## Run locally
 
@@ -17,14 +17,16 @@ Open http://localhost:5000. Flask binds to `0.0.0.0:5000`.
 
 - `/` is the Siswa/Nasabah login form.
   - Siswa/Nasabah: `siswa01` / `siswa123`
-- `/admin` is the separate admin login and dashboard.
+- `/admin/login` is the separate Admin login.
   - Admin: `admin` / `admin123`
+- `/siswa/dasboard` is the student/nasabah dashboard.
+- `/admin/dasboard` is the school admin dashboard (`/admin/dashboard` is also accepted).
 
 These are prototype credentials, not for a live school system.
 
 ## Student/Nasabah portal
 
-After login, `/siswa` (also `/siswa/home`, `/nasabah`, and `/user`) opens the same student/nasabah home dashboard. It includes a wallet summary, notification entry, financial services, academic entry, and mobile bottom navigation.
+After login, `/siswa/dasboard` opens the student/nasabah dashboard. `/siswa`, `/siswa/home`, `/nasabah`, and `/user` remain compatible aliases. The portal uses the existing shared application shell and responsive dashboard components.
 
 - `/siswa/wallet`: current balance, spending limits, top-up and transaction history.
 - `/siswa/wallet/top_up`: preset/custom top up, validated from Rp 15.000 to Rp 5.000.000. In this demo, confirming immediately adds funds; no payment gateway is connected.
@@ -38,7 +40,8 @@ After login, `/siswa` (also `/siswa/home`, `/nasabah`, and `/user`) opens the sa
 
 ## Admin portal
 
-- `/admin`: student count, combined wallet balance, recent transactions.
+- `/admin/dasboard`: student count, combined wallet balance, recent transactions.
+- `/admin`: redirects to the appropriate admin dashboard when signed in, or to `/admin/login` otherwise.
 - `/admin/siswa`: student directory and deposit/withdraw form. Withdrawals reject insufficient balances.
 - `/admin/transaksi`: transaction history.
 - `/dompet/cek-saldo`: admin-only student balance lookup.

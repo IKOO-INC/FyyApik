@@ -54,25 +54,28 @@ def current_user():
     return next((user for user in load_db()["users"] if user["id"] == user_id), None)
 
 
+def login_path(role):
+    return "admin_login" if role == "admin" else "portal_home"
+
+
+def dashboard_path(role):
+    return "/admin/dasboard" if role == "admin" else url_for("student_dashboard")
+
+
 def login_required(role=None):
     def decorator(view):
         @wraps(view)
         def wrapped(*args, **kwargs):
             user = current_user()
             if not user:
-                target_role = role or request.args.get("role", "admin")
-                if target_role == "admin":
-                    return redirect(url_for("admin_dashboard", next=request.path))
-                if target_role in ("nasabah", "user", "siswa", "guru"):
-                    return redirect(url_for("portal_home", next=request.path))
-                return redirect(url_for("login", role=target_role, next=request.path))
+                target_role = role or "nasabah"
+                return redirect(url_for(login_path(target_role), next=request.path))
             if role and user["role"] != role:
                 flash("Akun ini tidak memiliki akses ke halaman tersebut.", "error")
-                return redirect(url_for("portal_home"))
+                return redirect(dashboard_path(user["role"]))
             return view(*args, **kwargs)
         return wrapped
     return decorator
-
 
 @app.template_filter("rupiah")
 def rupiah(value):
@@ -109,13 +112,9 @@ def _new_transaction(student_id, transaction_type, amount, description, actor):
 @app.route("/", methods=["GET", "POST"])
 def portal_home():
     if request.method == "GET" and request.path == "/":
-        # Only redirect a genuine root visit. Vercel can invoke this view as a
-        # fallback while the WSGI rewrite still reports /api/index; redirecting
-        # that fallback back to the rewritten path can create a redirect loop.
         authenticated = current_user()
         if authenticated:
-            destination = "admin_dashboard" if authenticated["role"] == "admin" else "student_dashboard"
-            return redirect(url_for(destination))
+            return redirect(dashboard_path(authenticated["role"]))
     if request.method == "POST":
         db = load_db()
         username = request.form.get("username", "").strip()
@@ -125,18 +124,25 @@ def portal_home():
             session.clear()
             session["user_id"] = user["id"]
             next_path = request.form.get("next", "")
-            if next_path.startswith("/") and not next_path.startswith("//"):
+            if next_path.startswith("/siswa/") and not next_path.startswith("//"):
                 return redirect(next_path)
             return redirect(url_for("student_dashboard"))
-        flash("Username atau password nasabah tidak sesuai.", "error")
-    return render_template("student/login.html", next_path=request.values.get("next", ""))
+        flash("Username atau password siswa/nasabah tidak sesuai.", "error")
+    return render_template("entry_login.html", next_path=request.values.get("next", ""))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def legacy_login():
+    role = request.values.get("role", "nasabah")
+    if role == "admin":
+        return redirect(url_for("admin_login", next=request.values.get("next", "")))
+    return redirect(url_for("portal_home", next=request.values.get("next", "")))
 
 
 @app.route("/api/index", methods=["GET", "POST"])
 def api_index_fallback():
-    # If a platform rewrite loses its original path marker, do not send an
-    # authenticated request through the root redirect again. Render the proper
-    # role dashboard directly; unauthenticated visitors get the student login.
+    # Some Vercel rewrites can reach this function without the original-path marker.
+    # Serve the signed-in role's dashboard directly instead of creating a redirect loop.
     user = current_user()
     if user and request.method == "GET":
         if user["role"] == "admin":
@@ -146,27 +152,26 @@ def api_index_fallback():
     return portal_home()
 
 
-@app.route("/login", methods=["GET", "POST"])
-def login():
-    role = request.values.get("role", "nasabah")
-    if role == "admin":
-        return redirect(url_for("admin_dashboard", next=request.values.get("next", "")))
-    if role == "user":
-        role = "nasabah"
-    if role in ("nasabah", "siswa", "guru"):
-        return redirect(url_for("portal_home", role=role, next=request.values.get("next", "")))
-    return redirect(url_for("portal_home"))
-
-
 @app.route("/logout", methods=["POST"])
 def logout():
-    session.clear()
-    return redirect(url_for("portal_home"))
-
-
-@app.route("/admin", methods=["GET", "POST"])
-def admin_dashboard():
     user = current_user()
+    session.clear()
+    return redirect(url_for("admin_login" if user and user["role"] == "admin" else "portal_home"))
+
+
+@app.route("/admin")
+def admin_root():
+    user = current_user()
+    if user:
+        return redirect(dashboard_path(user["role"]))
+    return redirect(url_for("admin_login"))
+
+
+@app.route("/admin/login", methods=["GET", "POST"])
+def admin_login():
+    user = current_user()
+    if request.method == "GET" and user:
+        return redirect(dashboard_path(user["role"]))
     if request.method == "POST":
         db = load_db()
         username = request.form.get("username", "").strip()
@@ -176,13 +181,17 @@ def admin_dashboard():
             session.clear()
             session["user_id"] = admin["id"]
             next_path = request.form.get("next", "")
-            if next_path.startswith("/") and not next_path.startswith("//") and next_path != "/admin":
+            if next_path.startswith("/admin/") and not next_path.startswith("//") and next_path != "/admin/login":
                 return redirect(next_path)
-            return redirect(url_for("admin_dashboard"))
+            return redirect(dashboard_path("admin"))
         flash("Username atau password admin tidak sesuai.", "error")
-    user = current_user()
-    if not user or user["role"] != "admin":
-        return render_template("login.html", role="admin", next_path=request.values.get("next", ""))
+    return render_template("login.html", role="admin", next_path=request.values.get("next", ""))
+
+
+@app.route("/admin/dasboard")
+@app.route("/admin/dashboard")
+@login_required("admin")
+def admin_dashboard():
     db = load_db()
     transactions = sorted(db["transactions"], key=lambda item: item["created_at"], reverse=True)
     return render_template(
@@ -194,7 +203,6 @@ def admin_dashboard():
         recent_transactions=[_transaction_view(db, item) for item in transactions[:6]],
         students=db["students"],
     )
-
 
 @app.route("/admin/siswa")
 @login_required("admin")
@@ -223,14 +231,29 @@ def _nasabah_context():
     return db, student, transactions, bills, announcement
 
 
+def _render_nasabah_page(view, **extra):
+    db, student, transactions, bills, announcement = _nasabah_context()
+    context = {
+        "view": view,
+        "student": student,
+        "transactions": transactions[:20],
+        "bills": bills,
+        "announcement": announcement,
+        "payments": sorted((item for item in db.get("payments", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True),
+    }
+    context.update(extra)
+    return render_template("user_dashboard.html", **context)
+
+
 @app.route("/user")
 @app.route("/nasabah")
 @app.route("/siswa")
 @app.route("/siswa/home")
+@app.route("/siswa/dashboard")
+@app.route("/siswa/dasboard")
 @login_required("nasabah")
 def student_dashboard():
-    db, student, transactions, bills, announcement = _nasabah_context()
-    return render_template("student/home.html", student=student, transactions=transactions[:5], bills=bills, announcement=announcement, hide_bottom_nav=False)
+    return _render_nasabah_page("home")
 
 
 @app.route("/siswa/wallet")
@@ -241,7 +264,7 @@ def student_wallet():
     if tab not in ("saldo", "topup", "transaksi"):
         tab = "saldo"
     topups = [tx for tx in transactions if tx.get("type") in ("topup", "setor")]
-    return render_template("student/wallet.html", student=student, transactions=transactions[:5], topups=topups[:20], tab=tab)
+    return _render_nasabah_page("wallet", transactions=transactions[:20], topups=topups[:20], tab=tab)
 
 
 @app.route("/siswa/wallet/top_up", methods=["GET", "POST"])
@@ -264,7 +287,7 @@ def student_top_up():
         flash("Top up demo berhasil ditambahkan ke saldo.", "success")
         return redirect(url_for("student_wallet", tab="saldo"))
     _, student, *_ = _nasabah_context()
-    return render_template("student/top_up.html", student=student)
+    return _render_nasabah_page("topup")
 
 
 @app.route("/siswa/daftar-tagihan")
@@ -277,7 +300,7 @@ def student_bills():
     visible_bills = [bill for bill in bills if bill["category"] == category]
     cart_ids = session.get("bill_cart", [])
     cart = [bill for bill in bills if bill["id"] in cart_ids and bill["paid_amount"] < bill["amount"]]
-    return render_template("student/bills.html", student=student, bills=visible_bills, category=category, cart=cart, cart_total=sum(b["amount"]-b["paid_amount"] for b in cart))
+    return _render_nasabah_page("bills", bills=visible_bills, category=category, cart=cart, cart_total=sum(b["amount"]-b["paid_amount"] for b in cart))
 
 
 @app.route("/siswa/cart/add/<bill_id>", methods=["POST"])
@@ -339,7 +362,7 @@ def checkout_bills():
 def student_payment_history():
     db, student, *_ = _nasabah_context()
     payments = sorted((item for item in db.get("payments", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True)
-    return render_template("student/payments.html", student=student, payments=payments)
+    return _render_nasabah_page("payments", payments=payments)
 
 
 @app.route("/siswa/angsuran", methods=["GET", "POST"])
@@ -372,7 +395,7 @@ def student_installments():
         return redirect(url_for("student_installments"))
     db, student, _, bills, _ = _nasabah_context()
     installments = [bill for bill in bills if bill.get("installment_allowed") and bill["paid_amount"] < bill["amount"]]
-    return render_template("student/installments.html", student=student, bills=installments)
+    return _render_nasabah_page("installments", bills=installments)
 
 
 @app.route("/siswa/tabungan", methods=["GET", "POST"])
@@ -396,7 +419,7 @@ def student_savings():
         return redirect(url_for("student_savings"))
     db, student, *_ = _nasabah_context()
     history = sorted((item for item in db.get("savings_transactions", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True)
-    return render_template("student/savings.html", student=student, history=history[:10])
+    return _render_nasabah_page("savings", history=history[:10])
 
 
 @app.route("/siswa/infaq", methods=["GET", "POST"])
@@ -421,14 +444,14 @@ def student_infaq():
         return redirect(url_for("student_infaq"))
     db, student, *_ = _nasabah_context()
     history = sorted((item for item in db.get("infaq_transactions", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True)
-    return render_template("student/infaq.html", student=student, history=history[:10])
+    return _render_nasabah_page("infaq", history=history[:10])
 
 
 @app.route("/siswa/pendidikan")
 @login_required("nasabah")
 def student_education():
     _, student, *_ = _nasabah_context()
-    return render_template("student/education.html", student=student)
+    return _render_nasabah_page("education")
 
 
 @app.route("/siswa/profile", methods=["GET", "POST"])
@@ -443,7 +466,7 @@ def student_profile():
         flash("Profil berhasil diperbarui.", "success")
         return redirect(url_for("student_profile"))
     _, student, *_ = _nasabah_context()
-    return render_template("student/profile.html", student=student)
+    return _render_nasabah_page("profile")
 
 
 @app.route("/siswa/notifications")
@@ -451,7 +474,7 @@ def student_profile():
 def student_notifications():
     db, student, *_ = _nasabah_context()
     announcements = [item for item in db["announcements"] if item.get("published")]
-    return render_template("student/notifications.html", student=student, announcements=announcements)
+    return _render_nasabah_page("notifications", announcements=announcements)
 
 
 @app.route("/dompet/cek-saldo")

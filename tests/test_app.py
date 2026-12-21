@@ -19,7 +19,7 @@ class PortalTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def login(self, role="nasabah", username="siswa01", password="siswa123"):
-        endpoint = "/admin" if role == "admin" else "/"
+        endpoint = "/admin/login" if role == "admin" else "/"
         return self.client.post(endpoint, data={"username": username, "password": password})
 
     def test_home_and_static_files_do_not_redirect(self):
@@ -35,13 +35,13 @@ class PortalTests(unittest.TestCase):
     def test_siswa_is_nasabah_and_home_routes_share_the_same_portal(self):
         response = self.login()
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.location, "/siswa/home")
-        self.assertEqual(self.client.get("/", follow_redirects=False).location, "/siswa/home")
-        for path in ("/siswa", "/siswa/home", "/nasabah", "/user"):
+        self.assertEqual(response.location, "/siswa/dasboard")
+        self.assertEqual(self.client.get("/", follow_redirects=False).location, "/siswa/dasboard")
+        for path in ("/siswa", "/siswa/home", "/siswa/dasboard", "/nasabah", "/user"):
             with self.subTest(path=path):
                 response = self.client.get(path, follow_redirects=True)
                 self.assertEqual(response.status_code, 200)
-                self.assertIn(b"Keuangan", response.data)
+                self.assertIn(b"Layanan siswa", response.data)
                 self.assertIn(b"M. FARHAN MUNIFUDIN", response.data)
         for path in ("/siswa/wallet", "/siswa/wallet/top_up", "/siswa/daftar-tagihan", "/siswa/profile", "/siswa/angsuran", "/siswa/tabungan", "/siswa/infaq", "/siswa/pendidikan", "/siswa/notifications"):
             with self.subTest(path=path):
@@ -72,27 +72,27 @@ class PortalTests(unittest.TestCase):
                 base_url=base_url,
             )
             self.assertEqual(response.status_code, 302)
-            self.assertEqual(response.location, "/siswa/home")
+            self.assertEqual(response.location, "/siswa/dasboard")
             dashboard = client.get(
                 "/api/index?__vercel_path=%2Fsiswa%2Fhome",
                 base_url=base_url,
             )
             self.assertEqual(dashboard.status_code, 200)
-            self.assertIn(b"Keuangan", dashboard.data)
+            self.assertIn(b"Layanan siswa", dashboard.data)
             # When a rewrite marker is absent, the function fallback must not
             # redirect the authenticated browser back into a rewrite loop.
             fallback = client.get("/api/index", base_url=base_url)
             self.assertEqual(fallback.status_code, 200)
-            self.assertIn(b"Keuangan", fallback.data)
+            self.assertIn(b"Layanan siswa", fallback.data)
 
             admin_client = Client(vercel_app, Response)
             admin_login = admin_client.post(
-                "/api/index?__vercel_path=%2Fadmin",
+                "/api/index?__vercel_path=%2Fadmin%2Flogin",
                 data={"username": "admin", "password": "admin123"},
                 base_url=base_url,
             )
             self.assertEqual(admin_login.status_code, 302)
-            self.assertEqual(admin_login.location, "/admin")
+            self.assertEqual(admin_login.location, "/admin/dasboard")
             admin_fallback = admin_client.get("/api/index", base_url=base_url)
             self.assertEqual(admin_fallback.status_code, 200)
             self.assertIn(b"RUANG KERJA ADMIN", admin_fallback.data)
@@ -117,6 +117,27 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(db["bills"][0]["paid_amount"], db["bills"][0]["amount"])
         self.assertEqual(len(db["payments"]), 1)
 
+    def test_student_profile_savings_infaq_and_installment_features(self):
+        self.login()
+        profile = self.client.post("/siswa/profile", data={"email": "student@example.test", "phone": "081234567890"})
+        self.assertEqual(profile.status_code, 302)
+        self.client.post("/siswa/tabungan", data={"action": "setor", "amount": "1500"})
+        self.client.post("/siswa/tabungan", data={"action": "tarik", "amount": "1000"})
+        self.client.post("/siswa/wallet/top_up", data={"amount": "15000"})
+        self.client.post("/siswa/angsuran", data={"bill_id": "BILL-001", "amount": "5000"})
+        self.client.post("/siswa/infaq", data={"amount": "1000", "note": "Infaq Jumat"})
+
+        db = app_module.load_db()
+        student = db["students"][0]
+        self.assertEqual(student["email"], "student@example.test")
+        self.assertEqual(student["phone"], "081234567890")
+        self.assertEqual(student["savings_balance"], 250500)
+        self.assertEqual(student["balance"], 9244)
+        self.assertEqual(db["bills"][0]["paid_amount"], 5000)
+        self.assertEqual(len(db["infaq_transactions"]), 1)
+        history = self.client.get("/siswa/riwayat-pembayaran")
+        self.assertIn(b"Angsuran", history.data)
+
     def test_admin_transaction_is_written_and_visible_to_nasabah(self):
         self.login("admin", "admin", "admin123")
         response = self.client.post(
@@ -134,14 +155,17 @@ class PortalTests(unittest.TestCase):
         self.assertIn(b"Setoran tes", wallet.data)
 
     def test_admin_is_separate_and_insufficient_withdrawal_rejected(self):
-        admin_login = self.client.get("/admin")
+        student_login = self.client.get("/")
+        self.assertEqual(student_login.status_code, 200)
+        self.assertIn(b"Login Siswa / Nasabah", student_login.data)
+        admin_login = self.client.get("/admin/login")
         self.assertEqual(admin_login.status_code, 200)
-        self.assertIn(b"PORTAL ADMIN", admin_login.data)
+        self.assertIn(b"PORTAL ADMIN SEKOLAH", admin_login.data)
         self.assertIn(b"admin-login-wrap", admin_login.data)
         admin_post = self.login("admin", "admin", "admin123")
         self.assertEqual(admin_post.status_code, 302)
-        self.assertEqual(admin_post.location, "/admin")
-        self.assertEqual(self.client.get("/admin").status_code, 200)
+        self.assertEqual(admin_post.location, "/admin/dasboard")
+        self.assertEqual(self.client.get("/admin/dasboard").status_code, 200)
         response = self.client.post(
             "/api/admin/transactions",
             json={"student_id": "2351389023", "type": "tarik", "amount": 10000},

@@ -1,11 +1,26 @@
 {% extends 'base.html' %}
-{% set role_name = {'nasabah': 'Nasabah', 'siswa': 'Siswa', 'guru': 'Guru'}[role] %}
-{% block title %}Login {{ role_name }} · FyyApik{% endblock %}
-{% block breadcrumb %}Login {{ role_name }}{% endblock %}
+{% block title %}Login Siswa / Nasabah · FyyApik{% endblock %}
+{% block breadcrumb %}Login Siswa / Nasabah{% endblock %}
 {% block content %}
-<div class="login-wrap"><section class="surface-card login-card"><span class="quick-icon {{ 'quick-indigo' if role == 'nasabah' else 'quick-green' }}"><i class="fa-solid {{ 'fa-wallet' if role == 'nasabah' else 'fa-user-graduate' if role == 'siswa' else 'fa-chalkboard-user' }}"></i></span><span class="page-kicker">PORTAL NASABAH</span><h1>Login Nasabah</h1><p>Masuk untuk melihat saldo dan riwayat transaksi akun Anda.</p>
-<div class="role-tabs"><a href="/?role=nasabah" class="{{ 'selected' if role == 'nasabah' else '' }}"><i class="fa-solid fa-wallet"></i> Nasabah</a><a href="/?role=siswa" class="{{ 'selected' if role == 'siswa' else '' }}"><i class="fa-solid fa-user-graduate"></i> Siswa</a><a href="/?role=guru" class="{{ 'selected' if role == 'guru' else '' }}"><i class="fa-solid fa-chalkboard-user"></i> Guru</a></div>
-{% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="prototype-notice notice-error">{{ message }}</div>{% endfor %}{% endwith %}
-<form method="post" action="/" class="login-form"><input type="hidden" name="role" value="{{ role }}"><input type="hidden" name="next" value="{{ next_path }}"><label class="form-label" for="username">Username {{ role_name|lower }}</label><input class="form-control" id="username" name="username" autocomplete="username" required><label class="form-label mt-3" for="password">Password</label><input class="form-control" id="password" name="password" type="password" autocomplete="current-password" required><button class="btn btn-primary w-100 mt-4" type="submit">Masuk sebagai {{ role_name }}</button></form>
-<div class="demo-credentials"><strong>Akun demo {{ role_name|lower }}</strong><span>{{ 'wali01 / wali123' if role == 'nasabah' else 'siswa01 / siswa123' if role == 'siswa' else 'guru01 / guru123' }}</span></div><a class="text-link d-inline-block mt-3" href="/admin">Login Admin <i class="fa-solid fa-arrow-right ms-1"></i></a></section></div>
+<div class="login-wrap student-login-wrap">
+  <section class="surface-card login-card">
+    <span class="quick-icon quick-green"><i class="fa-solid fa-user-graduate"></i></span>
+    <span class="page-kicker">PORTAL SISWA / NASABAH</span>
+    <h1>Masuk ke akun siswa</h1>
+    <p>Satu akun untuk dompet, tagihan, pembayaran, dan layanan siswa.</p>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}<div class="prototype-notice notice-error">{{ message }}</div>{% endfor %}
+    {% endwith %}
+    <form method="post" action="/" class="login-form">
+      <input type="hidden" name="next" value="{{ next_path }}">
+      <label class="form-label" for="username">Username / NIS</label>
+      <input class="form-control" id="username" name="username" autocomplete="username" required>
+      <label class="form-label mt-3" for="password">Password</label>
+      <input class="form-control" id="password" name="password" type="password" autocomplete="current-password" required>
+      <button class="btn btn-success w-100 mt-4" type="submit">Masuk ke portal siswa</button>
+    </form>
+    <div class="demo-credentials"><strong>Akun demo siswa</strong><span>siswa01 / siswa123</span></div>
+    <a class="text-link d-inline-block mt-3" href="/admin/login">Login Admin Sekolah <i class="fa-solid fa-arrow-right ms-1"></i></a>
+  </section>
+</div>
 {% endblock %}
