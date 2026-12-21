@@ -33,7 +33,10 @@ class PortalTests(unittest.TestCase):
                 response.close()
 
     def test_siswa_is_nasabah_and_home_routes_share_the_same_portal(self):
-        self.login()
+        response = self.login()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/siswa/home")
+        self.assertEqual(self.client.get("/", follow_redirects=False).location, "/siswa/home")
         for path in ("/siswa", "/siswa/home", "/nasabah", "/user"):
             with self.subTest(path=path):
                 response = self.client.get(path, follow_redirects=True)
@@ -56,6 +59,28 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(fallback.status_code, 200)
         self.assertIn(b"PORTAL SISWA / NASABAH", fallback.data)
         self.assertIsNone(fallback.location)
+
+    def test_vercel_rewrite_preserves_secure_login_session(self):
+        old_secure = app_module.app.config["SESSION_COOKIE_SECURE"]
+        app_module.app.config.update(SESSION_COOKIE_SECURE=True)
+        client = Client(vercel_app, Response)
+        base_url = "https://fyyapik.vercel.app"
+        try:
+            response = client.post(
+                "/api/index?__vercel_path=%2F",
+                data={"username": "siswa01", "password": "siswa123"},
+                base_url=base_url,
+            )
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(response.location, "/siswa/home")
+            dashboard = client.get(
+                "/api/index?__vercel_path=%2Fsiswa%2Fhome",
+                base_url=base_url,
+            )
+            self.assertEqual(dashboard.status_code, 200)
+            self.assertIn(b"Keuangan", dashboard.data)
+        finally:
+            app_module.app.config.update(SESSION_COOKIE_SECURE=old_secure)
 
     def test_topup_validation_and_bill_checkout(self):
         self.login()
@@ -95,7 +120,11 @@ class PortalTests(unittest.TestCase):
         admin_login = self.client.get("/admin")
         self.assertEqual(admin_login.status_code, 200)
         self.assertIn(b"PORTAL ADMIN", admin_login.data)
-        self.login("admin", "admin", "admin123")
+        self.assertIn(b"admin-login-wrap", admin_login.data)
+        admin_post = self.login("admin", "admin", "admin123")
+        self.assertEqual(admin_post.status_code, 302)
+        self.assertEqual(admin_post.location, "/admin")
+        self.assertEqual(self.client.get("/admin").status_code, 200)
         response = self.client.post(
             "/api/admin/transactions",
             json={"student_id": "2351389023", "type": "tarik", "amount": 10000},

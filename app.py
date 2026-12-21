@@ -108,6 +108,11 @@ def _new_transaction(student_id, transaction_type, amount, description, actor):
 
 @app.route("/", methods=["GET", "POST"])
 def portal_home():
+    if request.method == "GET":
+        authenticated = current_user()
+        if authenticated:
+            destination = "admin_dashboard" if authenticated["role"] == "admin" else "student_dashboard"
+            return redirect(url_for(destination))
     if request.method == "POST":
         db = load_db()
         username = request.form.get("username", "").strip()
@@ -208,10 +213,10 @@ def _nasabah_context():
     return db, student, transactions, bills, announcement
 
 
+@app.route("/user")
+@app.route("/nasabah")
 @app.route("/siswa")
 @app.route("/siswa/home")
-@app.route("/nasabah")
-@app.route("/user")
 @login_required("nasabah")
 def student_dashboard():
     db, student, transactions, bills, announcement = _nasabah_context()
