@@ -1,5 +1,5 @@
 from datetime import date, timedelta
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, redirect
 
 app = Flask(__name__, static_folder="public/static", static_url_path="/static")
 
@@ -24,6 +24,11 @@ def dashboard():
     months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"]
     today_label = f"{today.day} {months[today.month - 1]} {today.year}"
     return render_template("dashboard.html", students=STUDENTS, chart_labels=labels, today_label=today_label, active="dashboard")
+
+@app.route("/api/index")
+def vercel_entrypoint_alias():
+    # Direct visits to Vercel's internal function path should go to the real app root.
+    return redirect("/", code=302)
 
 @app.route("/dompet/cek-saldo")
 def cek_saldo():
