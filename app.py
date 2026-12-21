@@ -61,6 +61,10 @@ def login_required(role=None):
             user = current_user()
             if not user:
                 target_role = role or request.args.get("role", "admin")
+                if target_role == "admin":
+                    return redirect(url_for("admin_dashboard", next=request.path))
+                if target_role in ("siswa", "guru"):
+                    return redirect(url_for("portal_home", role=target_role, next=request.path))
                 return redirect(url_for("login", role=target_role, next=request.path))
             if role and user["role"] != role:
                 flash("Akun ini tidak memiliki akses ke halaman tersebut.", "error")
@@ -89,16 +93,11 @@ def _transaction_view(db, transaction):
     return {**transaction, "student_name": student["name"] if student else "Siswa dihapus", "student_class": student["class"] if student else "-"}
 
 
-@app.route("/")
+@app.route("/", methods=["GET", "POST"])
 def portal_home():
-    return render_template("portal_home.html")
-
-
-@app.route("/login", methods=["GET", "POST"])
-def login():
-    role = request.values.get("role", "admin")
-    if role not in ("admin", "user"):
-        role = "admin"
+    role = request.values.get("role", "siswa")
+    if role not in ("siswa", "guru"):
+        role = "siswa"
     if request.method == "POST":
         db = load_db()
         username = request.form.get("username", "").strip()
@@ -110,7 +109,31 @@ def login():
             next_path = request.form.get("next", "")
             if next_path.startswith("/") and not next_path.startswith("//"):
                 return redirect(next_path)
-            return redirect(url_for("admin_dashboard" if role == "admin" else "user_dashboard"))
+            return redirect(url_for("student_dashboard" if role == "siswa" else "teacher_dashboard"))
+        flash("Username atau password tidak sesuai.", "error")
+    return render_template("entry_login.html", role=role, next_path=request.values.get("next", ""))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    role = request.values.get("role", "user")
+    if role == "admin":
+        return redirect(url_for("admin_dashboard", next=request.values.get("next", "")))
+    if role in ("siswa", "guru"):
+        return redirect(url_for("portal_home", role=role, next=request.values.get("next", "")))
+    role = "user"
+    if request.method == "POST":
+        db = load_db()
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        user = next((item for item in db["users"] if item["username"] == username and item["role"] == role), None)
+        if user and check_password_hash(user["password_hash"], password):
+            session.clear()
+            session["user_id"] = user["id"]
+            next_path = request.form.get("next", "")
+            if next_path.startswith("/") and not next_path.startswith("//"):
+                return redirect(next_path)
+            return redirect(url_for("user_dashboard"))
         flash("Username atau password tidak sesuai.", "error")
     return render_template("login.html", role=role, next_path=request.values.get("next", ""))
 
@@ -121,9 +144,25 @@ def logout():
     return redirect(url_for("portal_home"))
 
 
-@app.route("/admin")
-@login_required("admin")
+@app.route("/admin", methods=["GET", "POST"])
 def admin_dashboard():
+    user = current_user()
+    if request.method == "POST":
+        db = load_db()
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        admin = next((item for item in db["users"] if item["username"] == username and item["role"] == "admin"), None)
+        if admin and check_password_hash(admin["password_hash"], password):
+            session.clear()
+            session["user_id"] = admin["id"]
+            next_path = request.form.get("next", "")
+            if next_path.startswith("/") and not next_path.startswith("//") and next_path != "/admin":
+                return redirect(next_path)
+            return redirect(url_for("admin_dashboard"))
+        flash("Username atau password admin tidak sesuai.", "error")
+    user = current_user()
+    if not user or user["role"] != "admin":
+        return render_template("login.html", role="admin", next_path=request.values.get("next", ""))
     db = load_db()
     transactions = sorted(db["transactions"], key=lambda item: item["created_at"], reverse=True)
     return render_template(
@@ -150,6 +189,26 @@ def admin_transactions():
     db = load_db()
     transactions = sorted(db["transactions"], key=lambda item: item["created_at"], reverse=True)
     return render_template("admin_transactions.html", active="admin-transaksi", transactions=[_transaction_view(db, item) for item in transactions])
+
+
+@app.route("/siswa")
+@login_required("siswa")
+def student_dashboard():
+    db = load_db()
+    student = _student(db, current_user().get("student_id"))
+    if not student:
+        abort(404)
+    transactions = sorted((item for item in db["transactions"] if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True)
+    return render_template("role_dashboard.html", active="siswa", portal_role="siswa", student=student, students=[], transactions=transactions[:10])
+
+
+@app.route("/guru")
+@login_required("guru")
+def teacher_dashboard():
+    db = load_db()
+    teacher_class = current_user().get("class", "")
+    students = [item for item in db["students"] if item["class"] == teacher_class]
+    return render_template("role_dashboard.html", active="guru", portal_role="guru", student=None, students=students, transactions=[])
 
 
 @app.route("/user")

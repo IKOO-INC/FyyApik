@@ -16,6 +16,22 @@
       "role": "user",
       "student_id": "2351389023",
       "password_hash": "scrypt:32768:8:1$LuRwHHHbjVPcpHIR$693893b015dfde870eccbff9baee36c3c657bb9e201d687147bc83fd23cd18cbe16e2b93252dec091306116febc19f1bb26b1fe42f9998dc7f615eb92566035e"
+    },
+    {
+      "id": "usr-student-01",
+      "username": "siswa01",
+      "display_name": "M. Farhan Munifudin",
+      "role": "siswa",
+      "student_id": "2351389023",
+      "password_hash": "scrypt:32768:8:1$t2ybcuYTe8VtsiVI$81489d20a385623924138536073a758178e82b113201b42703acf47c410ae6e9bf16840a010bf01088e33aab778eb0de3a7fa49887ed7e581cfee643def7d923"
+    },
+    {
+      "id": "usr-teacher-01",
+      "username": "guru01",
+      "display_name": "Guru Kelas 7B",
+      "role": "guru",
+      "class": "7 7B",
+      "password_hash": "scrypt:32768:8:1$sl6WdT0AEo7Tn4D4$f598c135ecad61fd6b1f480a2f41c02362ef64374de812cba4fd196ab99eca471c6c33ae506731db20c030f9749bfff65676abf1ceeb1e662820d578ce86d0da"
     }
   ],
   "students": [

@@ -19,7 +19,8 @@ class PortalTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def login(self, role, username, password):
-        return self.client.post("/login", data={"role": role, "username": username, "password": password})
+        endpoint = "/admin" if role == "admin" else "/" if role in ("siswa", "guru") else "/login"
+        return self.client.post(endpoint, data={"role": role, "username": username, "password": password})
 
     def test_home_and_static_files_do_not_redirect(self):
         home = self.client.get("/")
@@ -30,6 +31,18 @@ class PortalTests(unittest.TestCase):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 response.close()
+
+    def test_root_logs_in_students_and_teachers_admin_logs_in_at_admin(self):
+        response = self.client.get("/")
+        self.assertIn(b"PORTAL SISWA", response.data)
+        self.assertIn(b"guru01 / guru123", self.client.get("/?role=guru").data)
+        self.login("siswa", "siswa01", "siswa123")
+        self.assertEqual(self.client.get("/siswa").status_code, 200)
+        self.client.post("/logout")
+        self.login("guru", "guru01", "guru123")
+        teacher_page = self.client.get("/guru")
+        self.assertEqual(teacher_page.status_code, 200)
+        self.assertIn(b"Daftar siswa kelas 7 7B", teacher_page.data)
 
     def test_vercel_rewrite_restores_home_and_static_path(self):
         client = Client(vercel_app, Response)
@@ -58,8 +71,9 @@ class PortalTests(unittest.TestCase):
         self.assertIn(b"Setoran tes", portal.data)
 
     def test_admin_is_protected_and_insufficient_withdrawal_rejected(self):
-        guarded = self.client.get("/admin", follow_redirects=True)
-        self.assertEqual(guarded.request.path, "/login")
+        admin_login = self.client.get("/admin")
+        self.assertEqual(admin_login.status_code, 200)
+        self.assertIn(b"PORTAL ADMIN", admin_login.data)
         self.login("admin", "admin", "admin123")
         response = self.client.post(
             "/api/admin/transactions",

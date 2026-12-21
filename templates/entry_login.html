@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Masuk {{ 'Siswa' if role == 'siswa' else 'Guru' }} · FyyApik{% endblock %}
+{% block breadcrumb %}Login Siswa / Guru{% endblock %}
+{% block content %}
+<div class="login-wrap"><section class="surface-card login-card"><span class="quick-icon {{ 'quick-indigo' if role == 'siswa' else 'quick-green' }}"><i class="fa-solid {{ 'fa-user-graduate' if role == 'siswa' else 'fa-chalkboard-user' }}"></i></span><span class="page-kicker">PORTAL SISWA &amp; GURU</span><h1>Masuk ke FyyApik</h1><p>Pilih jenis akun untuk membuka portal Anda.</p>
+<div class="role-tabs"><a href="/?role=siswa" class="{{ 'selected' if role == 'siswa' else '' }}"><i class="fa-solid fa-user-graduate"></i> Siswa</a><a href="/?role=guru" class="{{ 'selected' if role == 'guru' else '' }}"><i class="fa-solid fa-chalkboard-user"></i> Guru</a></div>
+{% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="prototype-notice notice-error">{{ message }}</div>{% endfor %}{% endwith %}
+<form method="post" action="/" class="login-form"><input type="hidden" name="role" value="{{ role }}"><input type="hidden" name="next" value="{{ next_path }}"><label class="form-label" for="username">Username {{ 'siswa' if role == 'siswa' else 'guru' }}</label><input class="form-control" id="username" name="username" autocomplete="username" required><label class="form-label mt-3" for="password">Password</label><input class="form-control" id="password" name="password" type="password" autocomplete="current-password" required><button class="btn btn-primary w-100 mt-4" type="submit">Masuk sebagai {{ 'siswa' if role == 'siswa' else 'guru' }}</button></form>
+<div class="demo-credentials"><strong>Akun demo {{ 'siswa' if role == 'siswa' else 'guru' }}</strong><span>{{ 'siswa01 / siswa123' if role == 'siswa' else 'guru01 / guru123' }}</span></div><a class="text-link d-inline-block mt-3" href="/admin">Masuk ke Portal Admin <i class="fa-solid fa-arrow-right ms-1"></i></a></section></div>
+{% endblock %}
