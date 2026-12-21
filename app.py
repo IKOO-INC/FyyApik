@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 from flask import Flask, render_template, request, jsonify
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder="public/static", static_url_path="/static")
 
 # Sample school data for the starter interface. Replace with a database/API in production.
 STUDENTS = [
