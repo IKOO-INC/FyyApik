@@ -79,6 +79,23 @@ class PortalTests(unittest.TestCase):
             )
             self.assertEqual(dashboard.status_code, 200)
             self.assertIn(b"Keuangan", dashboard.data)
+            # When a rewrite marker is absent, the function fallback must not
+            # redirect the authenticated browser back into a rewrite loop.
+            fallback = client.get("/api/index", base_url=base_url)
+            self.assertEqual(fallback.status_code, 200)
+            self.assertIn(b"Keuangan", fallback.data)
+
+            admin_client = Client(vercel_app, Response)
+            admin_login = admin_client.post(
+                "/api/index?__vercel_path=%2Fadmin",
+                data={"username": "admin", "password": "admin123"},
+                base_url=base_url,
+            )
+            self.assertEqual(admin_login.status_code, 302)
+            self.assertEqual(admin_login.location, "/admin")
+            admin_fallback = admin_client.get("/api/index", base_url=base_url)
+            self.assertEqual(admin_fallback.status_code, 200)
+            self.assertIn(b"RUANG KERJA ADMIN", admin_fallback.data)
         finally:
             app_module.app.config.update(SESSION_COOKIE_SECURE=old_secure)
 

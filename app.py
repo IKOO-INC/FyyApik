@@ -108,7 +108,10 @@ def _new_transaction(student_id, transaction_type, amount, description, actor):
 
 @app.route("/", methods=["GET", "POST"])
 def portal_home():
-    if request.method == "GET":
+    if request.method == "GET" and request.path == "/":
+        # Only redirect a genuine root visit. Vercel can invoke this view as a
+        # fallback while the WSGI rewrite still reports /api/index; redirecting
+        # that fallback back to the rewritten path can create a redirect loop.
         authenticated = current_user()
         if authenticated:
             destination = "admin_dashboard" if authenticated["role"] == "admin" else "student_dashboard"
@@ -131,8 +134,15 @@ def portal_home():
 
 @app.route("/api/index", methods=["GET", "POST"])
 def api_index_fallback():
-    # If the hosting rewrite drops the original-path query, never expose a placeholder page.
-    # The root login is the safe fallback and does not redirect back into the rewrite.
+    # If a platform rewrite loses its original path marker, do not send an
+    # authenticated request through the root redirect again. Render the proper
+    # role dashboard directly; unauthenticated visitors get the student login.
+    user = current_user()
+    if user and request.method == "GET":
+        if user["role"] == "admin":
+            return admin_dashboard()
+        if user["role"] == "nasabah":
+            return student_dashboard()
     return portal_home()
 
 
