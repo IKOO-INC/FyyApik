@@ -1,4 +1,10 @@
 const menuToggle=document.getElementById('menuToggle'),sidebar=document.getElementById('sidebar'),overlay=document.getElementById('mobileOverlay');
+const appShell=document.getElementById('appShell'),collapseToggle=document.getElementById('sidebarCollapse');
+const sidebarStorageKey='fyyapik-sidebar-collapsed';
+function setSidebarCollapsed(collapsed){if(!appShell||!collapseToggle)return;appShell.classList.toggle('sidebar-collapsed',collapsed);collapseToggle.setAttribute('aria-pressed',String(collapsed));collapseToggle.setAttribute('aria-label',collapsed?'Perluas sidebar':'Ciutkan sidebar');collapseToggle.title=collapsed?'Perluas sidebar':'Ciutkan sidebar';collapseToggle.innerHTML=collapsed?'<i class="fa-solid fa-angles-right"></i>':'<i class="fa-solid fa-angles-left"></i>';try{localStorage.setItem(sidebarStorageKey,String(collapsed))}catch(_){}}
+try{if(window.matchMedia('(min-width: 992px)').matches&&localStorage.getItem(sidebarStorageKey)==='true')setSidebarCollapsed(true)}catch(_){}
+collapseToggle?.addEventListener('click',()=>setSidebarCollapsed(!appShell.classList.contains('sidebar-collapsed')));
+document.querySelectorAll('.group-title').forEach(button=>button.addEventListener('click',()=>{if(appShell?.classList.contains('sidebar-collapsed'))setSidebarCollapsed(false)}));
 function closeMenu(){sidebar?.classList.remove('sidebar-open');overlay?.classList.remove('visible')}
 menuToggle?.addEventListener('click',()=>{sidebar.classList.toggle('sidebar-open');overlay.classList.toggle('visible')});overlay?.addEventListener('click',closeMenu);
 const input=document.getElementById('studentSearch'),results=document.getElementById('searchResults');
