@@ -9,13 +9,31 @@ import threading
 import uuid
 
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask_migrate import Migrate
 from werkzeug.security import check_password_hash
+
+from database import db
 
 app = Flask(__name__, static_folder="public/static", static_url_path="/static")
 _is_vercel = os.environ.get("VERCEL", "").lower() in ("1", "true", "yes")
 _secret_key = os.environ.get("SECRET_KEY")
 if _is_vercel and not _secret_key:
     raise RuntimeError("SECRET_KEY must be configured in the Vercel project environment.")
+_database_url = os.environ.get("DATABASE_URL")
+if not _database_url:
+    _sqlite_path = Path("/tmp/fyyapik-development.db") if _is_vercel else Path(app.instance_path) / "fyyapik-development.db"
+    if not _is_vercel:
+        _sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+    _database_url = "sqlite:///" + _sqlite_path.as_posix()
+if _database_url.startswith("postgres://"):
+    _database_url = "postgresql+psycopg://" + _database_url[len("postgres://"):]
+elif _database_url.startswith("postgresql://") and "+" not in _database_url.split(":", 1)[0]:
+    _database_url = "postgresql+psycopg://" + _database_url[len("postgresql://"):]
+app.config["SQLALCHEMY_DATABASE_URI"] = _database_url
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
+db.init_app(app)
+migrate = Migrate(app, db, compare_type=True)
 app.config["SECRET_KEY"] = _secret_key or "dev-only-change-this-secret"
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=8)
 app.config["SESSION_REFRESH_EACH_REQUEST"] = True
@@ -691,6 +709,15 @@ def user_transactions():
 @app.route("/<path:page>")
 def missing_page(page):
     abort(404)
+
+
+@app.cli.command("seed-rbac")
+def seed_rbac_command():
+    """Idempotently populate baseline role and permission definitions."""
+    from rbac import initialize_rbac_catalog
+
+    initialize_rbac_catalog()
+    print("FyyApik baseline role and permission catalog is ready.")
 
 
 if __name__ == "__main__":

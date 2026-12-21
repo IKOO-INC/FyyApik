@@ -65,3 +65,11 @@ This assessment is intentionally explicit about scope: the current Vercel-ready 
 - Regression coverage was extended for CSRF, logout invalidation/cache policy, secure Vercel cookie flags, role-specific sign-in, manual top-up approval/rejection, double-approval prevention, student/admin isolation, schema migration, and current dashboard navigation. Final verification: 13 tests pass; `py_compile` and `git diff --check` pass.
 
 Remaining high-risk gaps are unchanged: persistent relational DB, multi-role permissions, real payment integrations, cashier/parent portal, complete academic CRUD, finance double-entry and reports. Those require subsequent phases and cannot honestly be called complete in this pass.
+
+## Phase 3 foundation work (current working tree)
+- Added Flask-SQLAlchemy, Flask-Migrate/Alembic and Psycopg 3 without replacing Flask. The Vercel and local JSON page routes deliberately remain on the demo adapter until the migration is reviewed and connected end-to-end.
+- Added normalized organization/school membership, relational identity, scoped roles/permissions, students, wallets, top-up requests and double-entry journal schema, with tenant-composite foreign keys and immutable records.
+- Added active-school resolution, fail-closed RBAC checks, permission overrides, idempotent RBAC catalog seeding and an isolated relational wallet-top-up service. Its SQLAlchemy transaction is atomic and records a balanced Dr cash / Cr student-wallet-liability posting; SQL-level approval is role-scoped and duplicate processing is rejected.
+- SQLite migrations were applied to temporary development databases and `flask db check` reported no model drift. PostgreSQL-specific deferred triggers were not executed because no PostgreSQL/Supabase project is connected.
+- The relational test suite now covers cross-tenant references, active school switching, role separation, pending/approve/reject, idempotency, balanced journal and immutability. Current complete suite: 20 tests pass; Python compile and diff checks pass.
+- This is schema/service groundwork, not a completed multi-tenant migration. Existing app login, dashboards, APIs and all demo balances still use the JSON prototype and have not been wired to the relational schema. Do not set `DATABASE_URL` and assume live routes switched to Postgres.

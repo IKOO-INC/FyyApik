@@ -2,3 +2,6 @@ __pycache__/
 *.py[cod]
 .venv/
 .env
+instance/
+*.db
+*.sqlite3

@@ -48,6 +48,18 @@ After login, `/siswa/dasboard` opens the student/nasabah dashboard. `/siswa`, `/
 - `/dompet/cek-saldo`: admin-only student balance lookup.
 - `GET /api/students?q=...`, `GET /api/students/<student_id>` (admin session required), and `POST /api/admin/transactions` (admin session required).
 
+## Relational multi-tenant foundation (in progress)
+
+The project now includes Flask-SQLAlchemy/Alembic models for organizations, schools, users, memberships, roles/permissions, students, wallets, top-up requests, and double-entry journal records. Migrations are additive; PostgreSQL is configured through `DATABASE_URL` and the Psycopg 3 driver. Local schema commands:
+
+```bash
+flask --app app db upgrade
+flask --app app db check
+flask --app app seed-rbac
+```
+
+Important: existing web routes and login still use the JSON demonstration store. These commands create the relational schema/catalog but do not migrate or switch portal data. See `docs/PROJECT_STATUS.md` and `docs/TENANT_ISOLATION.md` before considering any production use.
+
 ## JSON data store and deployment caveat
 
 `data/db.json` is the prototype data source. It includes `users`, `students`, `transactions`, `announcements`, `bills`, `payments`, `topup_requests`, `savings_transactions`, and `infaq_transactions` (schema version 2). Locally, changes are written back to this file (or to `FYYAPIK_DATA_FILE` if set).

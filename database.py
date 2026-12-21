@@ -1,0 +1,483 @@
+"""Relational tenant, identity, wallet, and accounting schema for FyyApik.
+
+The legacy Flask pages still use the explicitly documented JSON demo store.
+These models are the foundation for the incremental PostgreSQL migration; do
+not switch production traffic to them until the data migration is verified.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import uuid
+
+from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, UniqueConstraint, event, inspect, select
+from sqlalchemy.orm import Session, validates
+
+
+db = SQLAlchemy()
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def integer_units(value, *, minimum: int = 0) -> int:
+    """Reject floats/decimal text rather than silently rounding money units."""
+    if isinstance(value, bool) or isinstance(value, float):
+        raise ValueError("Monetary amounts must be exact integer currency units")
+    if isinstance(value, int):
+        amount = value
+    elif isinstance(value, str) and value.strip().isdigit():
+        amount = int(value.strip())
+    else:
+        raise ValueError("Monetary amounts must be exact integer currency units")
+    if amount < minimum:
+        raise ValueError(f"Monetary amount must be at least {minimum}")
+    return amount
+
+
+class TimestampMixin:
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class Organization(TimestampMixin, db.Model):
+    __tablename__ = "organizations"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    name = db.Column(db.String(180), nullable=False)
+    slug = db.Column(db.String(80), nullable=False, unique=True)
+    status = db.Column(db.String(20), nullable=False, default="active")
+
+    schools = db.relationship("School", back_populates="organization", lazy="select")
+
+    __table_args__ = (CheckConstraint("status IN ('active', 'suspended')", name="ck_organizations_status"),)
+
+
+class School(TimestampMixin, db.Model):
+    __tablename__ = "schools"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    organization_id = db.Column(db.String(36), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=True)
+    name = db.Column(db.String(180), nullable=False)
+    slug = db.Column(db.String(80), nullable=False, unique=True)
+    timezone = db.Column(db.String(64), nullable=False, default="Asia/Jakarta")
+    currency = db.Column(db.String(3), nullable=False, default="IDR")
+    status = db.Column(db.String(20), nullable=False, default="active")
+
+    organization = db.relationship("Organization", back_populates="schools")
+    memberships = db.relationship("SchoolMembership", back_populates="school", lazy="select")
+
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'suspended', 'pending')", name="ck_schools_status"),
+        CheckConstraint("length(currency) = 3", name="ck_schools_currency_length"),
+        Index("ix_schools_organization_id", "organization_id"),
+    )
+
+
+class User(TimestampMixin, db.Model):
+    __tablename__ = "users"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    email = db.Column(db.String(254), nullable=False, unique=True)
+    full_name = db.Column(db.String(180), nullable=False)
+    password_hash = db.Column(db.String(255), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="active")
+    session_version = db.Column(db.Integer, nullable=False, default=0)
+
+    school_memberships = db.relationship("SchoolMembership", back_populates="user", lazy="select")
+    organization_memberships = db.relationship("OrganizationMembership", back_populates="user", lazy="select")
+
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'suspended', 'invited')", name="ck_users_status"),
+        CheckConstraint("session_version >= 0", name="ck_users_session_version_nonnegative"),
+    )
+
+
+class SchoolMembership(TimestampMixin, db.Model):
+    __tablename__ = "school_memberships"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), ForeignKey("schools.id", ondelete="RESTRICT"), nullable=False)
+    user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    role_key = db.Column(db.String(64), ForeignKey("roles.code", ondelete="RESTRICT", name="fk_school_memberships_role"), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="active")
+
+    school = db.relationship("School", back_populates="memberships")
+    user = db.relationship("User", back_populates="school_memberships")
+    permission_grants = db.relationship("MembershipPermission", back_populates="membership", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint("school_id", "user_id", name="uq_school_memberships_school_user"),
+        UniqueConstraint("school_id", "id", name="uq_school_memberships_school_id"),
+        CheckConstraint("status IN ('active', 'suspended', 'invited')", name="ck_school_memberships_status"),
+        Index("ix_school_memberships_user_status", "user_id", "status"),
+    )
+
+
+class OrganizationMembership(TimestampMixin, db.Model):
+    __tablename__ = "organization_memberships"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    organization_id = db.Column(db.String(36), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    role_key = db.Column(db.String(64), ForeignKey("roles.code", ondelete="RESTRICT", name="fk_organization_memberships_role"), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="active")
+
+    organization = db.relationship("Organization")
+    user = db.relationship("User", back_populates="organization_memberships")
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "user_id", name="uq_organization_memberships_org_user"),
+        CheckConstraint("status IN ('active', 'suspended', 'invited')", name="ck_organization_memberships_status"),
+    )
+
+
+class PlatformRoleAssignment(TimestampMixin, db.Model):
+    __tablename__ = "platform_role_assignments"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    role_key = db.Column(db.String(80), ForeignKey("roles.code", ondelete="RESTRICT"), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="active")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "role_key", name="uq_platform_role_assignments_user_role"),
+        CheckConstraint("status IN ('active', 'suspended')", name="ck_platform_role_assignments_status"),
+    )
+
+
+class Permission(TimestampMixin, db.Model):
+    __tablename__ = "permissions"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    code = db.Column(db.String(120), nullable=False, unique=True)
+    description = db.Column(db.String(255), nullable=False, default="")
+
+
+class Role(TimestampMixin, db.Model):
+    __tablename__ = "roles"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    code = db.Column(db.String(80), nullable=False, unique=True)
+    name = db.Column(db.String(120), nullable=False)
+    scope = db.Column(db.String(20), nullable=False, default="global")
+    school_id = db.Column(db.String(36), ForeignKey("schools.id", ondelete="RESTRICT"), nullable=True)
+    organization_id = db.Column(db.String(36), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=True)
+    is_system = db.Column(db.Boolean, nullable=False, default=False)
+
+    role_permissions = db.relationship("RolePermission", back_populates="role", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        CheckConstraint("scope IN ('global', 'school', 'organization', 'platform')", name="ck_roles_scope"),
+        CheckConstraint("(scope IN ('global', 'platform') AND school_id IS NULL AND organization_id IS NULL) OR (scope = 'school' AND school_id IS NOT NULL AND organization_id IS NULL) OR (scope = 'organization' AND organization_id IS NOT NULL AND school_id IS NULL)", name="ck_roles_scope_tenant"),
+        Index("ix_roles_school", "school_id", "scope"),
+        Index("ix_roles_organization", "organization_id", "scope"),
+    )
+
+
+class RolePermission(db.Model):
+    __tablename__ = "role_permissions"
+
+    role_id = db.Column(db.String(36), ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True)
+    permission_id = db.Column(db.String(36), ForeignKey("permissions.id", ondelete="RESTRICT"), primary_key=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+
+    role = db.relationship("Role", back_populates="role_permissions")
+    permission = db.relationship("Permission")
+
+
+class MembershipPermission(db.Model):
+    __tablename__ = "membership_permissions"
+
+    membership_id = db.Column(db.String(36), primary_key=True)
+    permission_id = db.Column(db.String(36), ForeignKey("permissions.id", ondelete="RESTRICT"), primary_key=True)
+    school_id = db.Column(db.String(36), nullable=False)
+    granted = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+
+    membership = db.relationship("SchoolMembership", back_populates="permission_grants")
+    permission = db.relationship("Permission")
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "membership_id"], ["school_memberships.school_id", "school_memberships.id"], ondelete="CASCADE", name="fk_membership_permissions_tenant_membership"),
+        Index("ix_membership_permissions_school", "school_id"),
+    )
+
+
+class Student(TimestampMixin, db.Model):
+    __tablename__ = "students"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), ForeignKey("schools.id", ondelete="RESTRICT"), nullable=False)
+    student_number = db.Column(db.String(64), nullable=False)
+    national_student_number = db.Column(db.String(64), nullable=True)
+    full_name = db.Column(db.String(180), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="active")
+
+    school = db.relationship("School")
+    wallet = db.relationship("Wallet", back_populates="student", uselist=False, lazy="select")
+
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_students_school_id"),
+        UniqueConstraint("school_id", "student_number", name="uq_students_school_number"),
+        CheckConstraint("status IN ('applicant', 'active', 'leave', 'transferred', 'graduated', 'withdrawn', 'archived')", name="ck_students_status"),
+        Index("ix_students_school_name", "school_id", "full_name"),
+    )
+
+
+class Wallet(TimestampMixin, db.Model):
+    __tablename__ = "wallets"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    student_id = db.Column(db.String(36), nullable=False)
+    currency = db.Column(db.String(3), nullable=False, default="IDR")
+    balance_minor = db.Column(db.BigInteger, nullable=False, default=0)
+    status = db.Column(db.String(20), nullable=False, default="active")
+    daily_limit_minor = db.Column(db.BigInteger, nullable=False, default=0)
+    weekly_limit_minor = db.Column(db.BigInteger, nullable=False, default=0)
+
+    student = db.relationship("Student", back_populates="wallet")
+
+    @validates("balance_minor", "daily_limit_minor", "weekly_limit_minor")
+    def validate_wallet_units(self, key, value):
+        return integer_units(value, minimum=0)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "student_id"], ["students.school_id", "students.id"], ondelete="RESTRICT", name="fk_wallets_tenant_student"),
+        UniqueConstraint("school_id", "id", name="uq_wallets_school_id"),
+        UniqueConstraint("school_id", "student_id", name="uq_wallets_school_student"),
+        CheckConstraint("balance_minor >= 0", name="ck_wallets_balance_nonnegative"),
+        CheckConstraint("daily_limit_minor >= 0 AND weekly_limit_minor >= 0", name="ck_wallets_limits_nonnegative"),
+        CheckConstraint("status IN ('active', 'suspended', 'blocked', 'closed')", name="ck_wallets_status"),
+        CheckConstraint("length(currency) = 3", name="ck_wallets_currency_length"),
+    )
+
+
+class LedgerAccount(TimestampMixin, db.Model):
+    __tablename__ = "ledger_accounts"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), ForeignKey("schools.id", ondelete="RESTRICT"), nullable=False)
+    code = db.Column(db.String(32), nullable=False)
+    name = db.Column(db.String(160), nullable=False)
+    account_type = db.Column(db.String(24), nullable=False)
+    currency = db.Column(db.String(3), nullable=False, default="IDR")
+    is_system = db.Column(db.Boolean, nullable=False, default=False)
+
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_ledger_accounts_school_id"),
+        UniqueConstraint("school_id", "code", name="uq_ledger_accounts_school_code"),
+        CheckConstraint("account_type IN ('asset', 'liability', 'equity', 'revenue', 'expense')", name="ck_ledger_accounts_type"),
+    )
+
+
+class JournalEntry(TimestampMixin, db.Model):
+    __tablename__ = "journal_entries"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), ForeignKey("schools.id", ondelete="RESTRICT"), nullable=False)
+    reference = db.Column(db.String(80), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="draft")
+    description = db.Column(db.String(255), nullable=False)
+    created_by = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    posted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    lines = db.relationship("JournalLine", back_populates="journal", cascade="all, delete-orphan", lazy="select")
+
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_journal_entries_school_id"),
+        UniqueConstraint("school_id", "reference", name="uq_journal_entries_school_reference"),
+        CheckConstraint("status IN ('draft', 'approved', 'posted', 'reversed')", name="ck_journal_entries_status"),
+        Index("ix_journal_entries_school_posted", "school_id", "posted_at"),
+    )
+
+
+class JournalLine(db.Model):
+    __tablename__ = "journal_lines"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    journal_entry_id = db.Column(db.String(36), nullable=False)
+    account_id = db.Column(db.String(36), nullable=False)
+    debit_minor = db.Column(db.BigInteger, nullable=False, default=0)
+    credit_minor = db.Column(db.BigInteger, nullable=False, default=0)
+    memo = db.Column(db.String(255), nullable=False, default="")
+
+    journal = db.relationship("JournalEntry", back_populates="lines")
+    account = db.relationship("LedgerAccount", overlaps="journal,lines")
+
+    @validates("debit_minor", "credit_minor")
+    def validate_journal_units(self, key, value):
+        return integer_units(value, minimum=0)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "journal_entry_id"], ["journal_entries.school_id", "journal_entries.id"], ondelete="RESTRICT", name="fk_journal_lines_tenant_entry"),
+        ForeignKeyConstraint(["school_id", "account_id"], ["ledger_accounts.school_id", "ledger_accounts.id"], ondelete="RESTRICT", name="fk_journal_lines_tenant_account"),
+        CheckConstraint("debit_minor >= 0 AND credit_minor >= 0", name="ck_journal_lines_nonnegative"),
+        CheckConstraint("(debit_minor > 0 AND credit_minor = 0) OR (credit_minor > 0 AND debit_minor = 0)", name="ck_journal_lines_one_side"),
+        Index("ix_journal_lines_school_account", "school_id", "account_id"),
+    )
+
+
+class WalletTransaction(TimestampMixin, db.Model):
+    __tablename__ = "wallet_transactions"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    wallet_id = db.Column(db.String(36), nullable=False)
+    journal_entry_id = db.Column(db.String(36), nullable=True)
+    reference = db.Column(db.String(80), nullable=False)
+    idempotency_key = db.Column(db.String(120), nullable=True)
+    kind = db.Column(db.String(24), nullable=False)
+    amount_minor = db.Column(db.BigInteger, nullable=False)
+    balance_before_minor = db.Column(db.BigInteger, nullable=False)
+    balance_after_minor = db.Column(db.BigInteger, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="posted")
+    source = db.Column(db.String(40), nullable=False, default="web")
+    actor_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+
+    wallet = db.relationship("Wallet")
+    journal_entry = db.relationship("JournalEntry", overlaps="wallet")
+
+    @validates("amount_minor")
+    def validate_transaction_amount(self, key, value):
+        return integer_units(value, minimum=1)
+
+    @validates("balance_before_minor", "balance_after_minor")
+    def validate_transaction_balances(self, key, value):
+        return integer_units(value, minimum=0)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "wallet_id"], ["wallets.school_id", "wallets.id"], ondelete="RESTRICT", name="fk_wallet_transactions_tenant_wallet"),
+        ForeignKeyConstraint(["school_id", "journal_entry_id"], ["journal_entries.school_id", "journal_entries.id"], ondelete="RESTRICT", name="fk_wallet_transactions_tenant_journal"),
+        UniqueConstraint("school_id", "id", name="uq_wallet_transactions_school_id"),
+        UniqueConstraint("school_id", "reference", name="uq_wallet_transactions_school_reference"),
+        UniqueConstraint("school_id", "idempotency_key", name="uq_wallet_transactions_school_idempotency"),
+        CheckConstraint("amount_minor > 0", name="ck_wallet_transactions_amount_positive"),
+        CheckConstraint("balance_before_minor >= 0 AND balance_after_minor >= 0", name="ck_wallet_transactions_balances_nonnegative"),
+        CheckConstraint("kind IN ('topup', 'purchase', 'refund', 'adjustment', 'reversal')", name="ck_wallet_transactions_kind"),
+        CheckConstraint("status IN ('pending', 'posted', 'rejected', 'reversed')", name="ck_wallet_transactions_status"),
+        Index("ix_wallet_transactions_school_wallet_created", "school_id", "wallet_id", "created_at"),
+    )
+
+
+class TopUpRequest(TimestampMixin, db.Model):
+    __tablename__ = "topup_requests"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    student_id = db.Column(db.String(36), nullable=False)
+    wallet_transaction_id = db.Column(db.String(36), nullable=True)
+    reference = db.Column(db.String(80), nullable=False)
+    idempotency_key = db.Column(db.String(120), nullable=True)
+    amount_minor = db.Column(db.BigInteger, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="pending")
+    requested_by = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    resolved_by = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    resolved_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "student_id"], ["students.school_id", "students.id"], ondelete="RESTRICT", name="fk_topup_requests_tenant_student"),
+        ForeignKeyConstraint(["school_id", "wallet_transaction_id"], ["wallet_transactions.school_id", "wallet_transactions.id"], ondelete="RESTRICT", name="fk_topup_requests_tenant_transaction"),
+        UniqueConstraint("school_id", "idempotency_key", name="uq_topup_requests_school_idempotency"),
+        UniqueConstraint("school_id", "reference", name="uq_topup_requests_school_reference"),
+        CheckConstraint("amount_minor > 0", name="ck_topup_requests_amount_positive"),
+        CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="ck_topup_requests_status"),
+        Index("ix_topup_requests_school_status_created", "school_id", "status", "created_at"),
+    )
+
+    @validates("amount_minor")
+    def validate_positive_amount(self, key, value):
+        return integer_units(value, minimum=1)
+
+
+# Application-layer invariant for SQLite/test databases and immediate feedback.
+# PostgreSQL additionally installs deferred constraint triggers in a migration,
+# so direct SQL cannot commit an unbalanced posted journal.
+@event.listens_for(Session, "before_flush")
+def _validate_posted_journal_invariants(session, _flush_context, _instances):
+    transitioning = set()
+    journal_candidates = set(session.new).union(session.dirty)
+    for journal in journal_candidates:
+        if not isinstance(journal, JournalEntry) or journal.status != "posted":
+            continue
+        state = inspect(journal)
+        prior_statuses = state.attrs.status.history.deleted
+        if state.persistent and prior_statuses and prior_statuses[0] == "posted":
+            raise ValueError("Posted journal entries are immutable; create a reversal instead")
+        transitioning.add((journal.school_id, journal.id))
+        if journal.id is None:
+            raise ValueError("A posted journal entry must have an identifier")
+        with session.no_autoflush:
+            existing_lines = session.execute(
+                select(JournalLine).where(
+                    JournalLine.school_id == journal.school_id,
+                    JournalLine.journal_entry_id == journal.id,
+                )
+            ).scalars().all()
+        pending_lines = [
+            line for line in session.new
+            if isinstance(line, JournalLine)
+            and line.school_id == journal.school_id
+            and (line.journal_entry_id == journal.id or line.journal is journal)
+        ]
+        pending_ids = {id(line) for line in pending_lines}
+        lines = [line for line in existing_lines if id(line) not in pending_ids] + pending_lines
+        debit_total = sum(int(line.debit_minor or 0) for line in lines)
+        credit_total = sum(int(line.credit_minor or 0) for line in lines)
+        if len(lines) < 2 or debit_total <= 0 or debit_total != credit_total:
+            raise ValueError("A posted journal requires at least two lines with equal, non-zero debits and credits")
+
+    changed_lines = set(session.new).union(session.dirty).union(session.deleted)
+    for line in changed_lines:
+        if not isinstance(line, JournalLine):
+            continue
+        journal_id = line.journal_entry_id or (line.journal.id if line.journal else None)
+        if not journal_id or (line.school_id, journal_id) in transitioning:
+            continue
+        with session.no_autoflush:
+            parent = session.execute(
+                select(JournalEntry).where(
+                    JournalEntry.school_id == line.school_id,
+                    JournalEntry.id == journal_id,
+                )
+            ).scalar_one_or_none()
+        if parent and parent.status == "posted":
+            raise ValueError("Lines belonging to posted journal entries are immutable")
+
+    for transaction in set(session.dirty).union(session.deleted):
+        if not isinstance(transaction, WalletTransaction):
+            continue
+        if transaction in session.deleted:
+            raise ValueError("Wallet transaction history cannot be deleted")
+        if transaction.status == "posted":
+            raise ValueError("Posted wallet transactions are immutable; create a reversal instead")
+
+    allowed_topup_resolution_fields = {
+        "status", "wallet_transaction_id", "resolved_by", "resolved_at", "updated_at",
+    }
+    for request_record in session.dirty:
+        if not isinstance(request_record, TopUpRequest):
+            continue
+        state = inspect(request_record)
+        if not state.persistent:
+            continue
+        previous_statuses = state.attrs.status.history.deleted
+        previous_status = previous_statuses[0] if previous_statuses else request_record.status
+        if previous_status != "pending":
+            raise ValueError("Resolved top-up requests are immutable")
+        changed_fields = {
+            attr.key for attr in state.attrs
+            if attr.history.has_changes()
+        }
+        if changed_fields - allowed_topup_resolution_fields:
+            raise ValueError("Top-up request details are immutable after submission")
+    for request_record in session.deleted:
+        if isinstance(request_record, TopUpRequest):
+            raise ValueError("Top-up requests are retained for audit and cannot be deleted")
