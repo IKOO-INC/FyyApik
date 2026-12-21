@@ -8,7 +8,7 @@
   <link href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='vendor/fontawesome/css/all.min.css') }}" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=20261221-7">
-  <link rel="stylesheet" href="{{ url_for('static', filename='portal.css') }}?v=20261221-1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='portal.css') }}?v=20261221-2">
 </head>
 <body>
 <div class="app-shell" id="appShell">
@@ -27,7 +27,7 @@
         <a class="side-link {{ 'active' if active == 'admin' else '' }}" href="/admin" title="Dashboard admin"><i class="fa-solid fa-chart-pie"></i><span>Dashboard admin</span></a>
         <a class="side-link {{ 'active' if active == 'admin-siswa' else '' }}" href="/admin/siswa" title="Data siswa"><i class="fa-solid fa-user-graduate"></i><span>Data siswa</span></a>
         <a class="side-link {{ 'active' if active == 'admin-transaksi' else '' }}" href="/admin/transaksi" title="Transaksi dompet"><i class="fa-solid fa-wallet"></i><span>Transaksi dompet</span></a>
-        <a class="side-link {{ 'active' if active in ('siswa', 'guru') else '' }}" href="/" title="Login siswa atau guru"><i class="fa-solid fa-house-user"></i><span>Login siswa / guru</span></a>
+        <a class="side-link {{ 'active' if active in ('siswa', 'guru') else '' }}" href="/" title="Login nasabah"><i class="fa-solid fa-house-user"></i><span>Portal nasabah</span></a>
       </section>
       <section class="nav-section">
         <p class="nav-section-label">MANAJEMEN SEKOLAH</p>
@@ -88,7 +88,7 @@
         <button class="icon-action" id="themeToggle" type="button" title="Ganti tema" aria-label="Ganti tema"><i class="fa-regular fa-moon"></i></button>
         <button class="icon-action notification-action" type="button" title="Notifikasi" aria-label="Notifikasi"><i class="fa-regular fa-bell"></i><span class="notification-dot"></span></button>
         <span class="topbar-divider"></span>
-        {% if current_user %}<a class="user-menu" href="{{ '/' if current_user.role == 'admin' else '/admin' }}" aria-label="Beralih portal"><span class="user-avatar">{{ current_user.display_name[:1] }}</span><span class="user-meta"><strong>{{ current_user.display_name }}</strong><small>{{ 'Admin sekolah' if current_user.role == 'admin' else 'Wali santri' }} · beralih portal</small></span><i class="fa-solid fa-chevron-down user-chevron"></i></a><form action="/logout" method="post" class="logout-form"><button class="icon-action" type="submit" title="Keluar" aria-label="Keluar"><i class="fa-solid fa-right-from-bracket"></i></button></form>{% else %}<a class="btn btn-sm btn-primary" href="/admin">Masuk Admin</a>{% endif %}
+        {% if current_user %}<a class="user-menu" href="{{ '/' if current_user.role == 'admin' else '/admin' }}" aria-label="Beralih portal"><span class="user-avatar">{{ current_user.display_name[:1] }}</span><span class="user-meta"><strong>{{ current_user.display_name }}</strong><small>{{ 'Admin sekolah' if current_user.role == 'admin' else 'Siswa' if current_user.role == 'siswa' else 'Guru' if current_user.role == 'guru' else 'Nasabah' }} · beralih portal</small></span><i class="fa-solid fa-chevron-down user-chevron"></i></a><form action="/logout" method="post" class="logout-form"><button class="icon-action" type="submit" title="Keluar" aria-label="Keluar"><i class="fa-solid fa-right-from-bracket"></i></button></form>{% else %}<a class="btn btn-sm btn-primary" href="/admin">Masuk Admin</a>{% endif %}
       </div>
     </header>
     <main class="page-main">

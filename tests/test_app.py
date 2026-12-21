@@ -19,7 +19,7 @@ class PortalTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def login(self, role, username, password):
-        endpoint = "/admin" if role == "admin" else "/" if role in ("siswa", "guru") else "/login"
+        endpoint = "/admin" if role == "admin" else "/" if role in ("nasabah", "siswa", "guru") else "/login"
         return self.client.post(endpoint, data={"role": role, "username": username, "password": password})
 
     def test_home_and_static_files_do_not_redirect(self):
@@ -34,7 +34,8 @@ class PortalTests(unittest.TestCase):
 
     def test_root_logs_in_students_and_teachers_admin_logs_in_at_admin(self):
         response = self.client.get("/")
-        self.assertIn(b"PORTAL SISWA", response.data)
+        self.assertIn(b"Login Nasabah", response.data)
+        self.assertIn(b"wali01 / wali123", response.data)
         self.assertIn(b"guru01 / guru123", self.client.get("/?role=guru").data)
         self.login("siswa", "siswa01", "siswa123")
         self.assertEqual(self.client.get("/siswa").status_code, 200)
@@ -52,8 +53,11 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(css.status_code, 200)
         self.assertIn("text/css", css.content_type)
         css.close()
-        # The function's direct path must never bounce back to a rewritten root.
-        self.assertEqual(client.get("/api/index").status_code, 200)
+        # Whether the host preserves the original path or not, the function fallback is the nasabah form.
+        fallback = client.get("/api/index")
+        self.assertEqual(fallback.status_code, 200)
+        self.assertIn(b"Login Nasabah", fallback.data)
+        self.assertIsNone(fallback.location)
 
     def test_admin_transaction_is_written_and_visible_to_user(self):
         self.login("admin", "admin", "admin123")
@@ -64,8 +68,8 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json["student"]["balance"], 50244)
         self.client.post("/logout")
-        self.login("user", "wali01", "wali123")
-        portal = self.client.get("/user")
+        self.login("nasabah", "wali01", "wali123")
+        portal = self.client.get("/nasabah")
         self.assertEqual(portal.status_code, 200)
         self.assertIn(b"50.244", portal.data)
         self.assertIn(b"Setoran tes", portal.data)

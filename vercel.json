@@ -2,6 +2,10 @@
   "version": 2,
   "rewrites": [
     {
+      "source": "/",
+      "destination": "/api/index?__vercel_path=/"
+    },
+    {
       "source": "/static/(.*)",
       "destination": "/api/index?__vercel_path=/static/$1"
     },

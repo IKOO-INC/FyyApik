@@ -63,7 +63,7 @@ def login_required(role=None):
                 target_role = role or request.args.get("role", "admin")
                 if target_role == "admin":
                     return redirect(url_for("admin_dashboard", next=request.path))
-                if target_role in ("siswa", "guru"):
+                if target_role in ("nasabah", "siswa", "guru"):
                     return redirect(url_for("portal_home", role=target_role, next=request.path))
                 return redirect(url_for("login", role=target_role, next=request.path))
             if role and user["role"] != role:
@@ -95,9 +95,9 @@ def _transaction_view(db, transaction):
 
 @app.route("/", methods=["GET", "POST"])
 def portal_home():
-    role = request.values.get("role", "siswa")
-    if role not in ("siswa", "guru"):
-        role = "siswa"
+    role = request.values.get("role", "nasabah")
+    if role not in ("nasabah", "siswa", "guru"):
+        role = "nasabah"
     if request.method == "POST":
         db = load_db()
         username = request.form.get("username", "").strip()
@@ -109,33 +109,29 @@ def portal_home():
             next_path = request.form.get("next", "")
             if next_path.startswith("/") and not next_path.startswith("//"):
                 return redirect(next_path)
-            return redirect(url_for("student_dashboard" if role == "siswa" else "teacher_dashboard"))
+            destination = {"nasabah": "nasabah_dashboard", "siswa": "student_dashboard", "guru": "teacher_dashboard"}[role]
+            return redirect(url_for(destination))
         flash("Username atau password tidak sesuai.", "error")
     return render_template("entry_login.html", role=role, next_path=request.values.get("next", ""))
 
 
+@app.route("/api/index", methods=["GET", "POST"])
+def api_index_fallback():
+    # If the hosting rewrite drops the original-path query, never expose a placeholder page.
+    # The root login is the safe fallback and does not redirect back into the rewrite.
+    return portal_home()
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    role = request.values.get("role", "user")
+    role = request.values.get("role", "nasabah")
     if role == "admin":
         return redirect(url_for("admin_dashboard", next=request.values.get("next", "")))
-    if role in ("siswa", "guru"):
+    if role == "user":
+        role = "nasabah"
+    if role in ("nasabah", "siswa", "guru"):
         return redirect(url_for("portal_home", role=role, next=request.values.get("next", "")))
-    role = "user"
-    if request.method == "POST":
-        db = load_db()
-        username = request.form.get("username", "").strip()
-        password = request.form.get("password", "")
-        user = next((item for item in db["users"] if item["username"] == username and item["role"] == role), None)
-        if user and check_password_hash(user["password_hash"], password):
-            session.clear()
-            session["user_id"] = user["id"]
-            next_path = request.form.get("next", "")
-            if next_path.startswith("/") and not next_path.startswith("//"):
-                return redirect(next_path)
-            return redirect(url_for("user_dashboard"))
-        flash("Username atau password tidak sesuai.", "error")
-    return render_template("login.html", role=role, next_path=request.values.get("next", ""))
+    return redirect(url_for("portal_home"))
 
 
 @app.route("/logout", methods=["POST"])
@@ -211,9 +207,10 @@ def teacher_dashboard():
     return render_template("role_dashboard.html", active="guru", portal_role="guru", student=None, students=students, transactions=[])
 
 
+@app.route("/nasabah")
 @app.route("/user")
-@login_required("user")
-def user_dashboard():
+@login_required("nasabah")
+def nasabah_dashboard():
     db = load_db()
     user = current_user()
     student = _student(db, user.get("student_id"))

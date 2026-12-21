@@ -1,6 +1,6 @@
 # FyyApik
 
-A Flask/Jinja school and wallet prototype with separate entry points for students/teachers and administrators.
+A Flask/Jinja school and wallet prototype with separate Nasabah and Admin login routes. The root path is the nasabah login; `/admin` is the admin login/dashboard.
 
 ## Run locally
 
@@ -11,14 +11,15 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Open http://localhost:5000. The Flask app binds to `0.0.0.0:5000`.
+Open http://localhost:5000. Flask binds to `0.0.0.0:5000`.
 
 ## Login routes and demo accounts
 
-- `/` is the student/teacher login. Choose the account type on the page.
-  - Student: `siswa01` / `siswa123`
-  - Teacher: `guru01` / `guru123`
-- `/admin` is the admin login and dashboard.
+- `/` is the nasabah login form. The page also has Siswa and Guru account tabs.
+  - Nasabah: `wali01` / `wali123`
+  - Siswa: `siswa01` / `siswa123`
+  - Guru: `guru01` / `guru123`
+- `/admin` is the separate admin login and dashboard.
   - Admin: `admin` / `admin123`
 
 These are prototype credentials, not for a live school system.
@@ -28,9 +29,9 @@ These are prototype credentials, not for a live school system.
 - `/admin`: student count, combined wallet balance, recent transactions.
 - `/admin/siswa`: sample student directory and deposit/withdraw form. Withdrawals reject insufficient balances; successful transactions adjust the wallet balance and append a transaction record.
 - `/admin/transaksi`: transaction history.
-- `/siswa`: the logged-in student's wallet, usage limits, and transaction history.
+- `/nasabah`: logged-in nasabah wallet balance, daily/weekly usage limits, announcement, and transaction history.
+- `/siswa`: logged-in student's wallet, usage limits, and transaction history.
 - `/guru`: class summary and student list for the logged-in teacher.
-- `/user`: legacy demo wali portal for the seeded wali account.
 - `/dompet/cek-saldo`: admin-only student balance lookup.
 - `GET /api/students?q=...`, `GET /api/students/<student_id>` (admin session required), and `POST /api/admin/transactions` (admin session required).
 

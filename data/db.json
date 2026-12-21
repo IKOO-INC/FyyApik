@@ -13,7 +13,7 @@
       "id": "usr-parent-01",
       "username": "wali01",
       "display_name": "Wali Santri",
-      "role": "user",
+      "role": "nasabah",
       "student_id": "2351389023",
       "password_hash": "scrypt:32768:8:1$LuRwHHHbjVPcpHIR$693893b015dfde870eccbff9baee36c3c657bb9e201d687147bc83fd23cd18cbe16e2b93252dec091306116febc19f1bb26b1fe42f9998dc7f615eb92566035e"
     },
