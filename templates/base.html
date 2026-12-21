@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6fb"><title>{% block title %}FyyApik · Sistem Informasi Sekolah{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="/"><span class="brand-mark"><i></i><b></b></span><span>Fyy<span>Apik</span></span></a>
+    <div class="school-switch"><div class="school-avatar">RU</div><div><strong>Roudlatul Ulum</strong><small>Tahun ajaran 2026/2027</small></div><span class="chevron">⌄</span></div>
+    <nav class="navigation">
+      <div class="nav-caption">MENU UTAMA</div>
+      <a class="nav-link {{ 'selected' if active == 'dashboard' else '' }}" href="/"><span class="nav-icon">▦</span>Dashboard</a>
+      <div class="nav-caption spaced">MANAJEMEN SEKOLAH</div>
+      <a class="nav-link" href="/data-siswa"><span class="nav-icon">♙</span>Data siswa<span class="nav-arrow">›</span></a>
+      <a class="nav-link" href="/akademik/kelas"><span class="nav-icon">▤</span>Wali kelas<span class="nav-arrow">›</span></a>
+      <a class="nav-link" href="/keuangan"><span class="nav-icon">▧</span>Keuangan<span class="nav-arrow">›</span></a>
+      <div class="nav-caption spaced">TRANSAKSI</div>
+      <div class="nav-group"><div class="nav-link group-title"><span class="nav-icon">♧</span>Teller<span class="nav-arrow">⌄</span></div>
+        <a class="sub-link" href="/teller/pembayaran-tagihan">Pembayaran tagihan</a><a class="sub-link" href="/teller/angsuran">Angsuran tagihan</a></div>
+      <div class="nav-group"><div class="nav-link group-title"><span class="nav-icon">▣</span>Dompet<span class="nav-arrow">⌄</span></div>
+        <a class="sub-link {{ 'sub-active' if active == 'cek-saldo' else '' }}" href="/dompet/cek-saldo">Cek saldo</a><a class="sub-link" href="/dompet/setor-tunai">Setor tunai</a><a class="sub-link" href="/dompet/tarik-tunai">Tarik tunai</a><a class="sub-link" href="/dompet/laporan">Laporan transaksi</a></div>
+      <a class="nav-link" href="/tabungan"><span class="nav-icon">◉</span>Tabungan<span class="nav-arrow">›</span></a>
+      <a class="nav-link" href="/kesiswaan"><span class="nav-icon">♧</span>Kesiswaan<span class="nav-arrow">›</span></a>
+      <a class="nav-link" href="/kegiatan-kbm"><span class="nav-icon">▣</span>Kegiatan KBM<span class="nav-arrow">›</span></a>
+      <a class="nav-link" href="/absensi"><span class="nav-icon">◷</span>Absensi<span class="nav-arrow">›</span></a>
+      <a class="nav-link" href="/ujian-cbt"><span class="nav-icon">▤</span>Ujian CBT<span class="nav-arrow">›</span></a>
+      <div class="nav-caption spaced">PENGATURAN</div>
+      <a class="nav-link" href="/konfigurasi"><span class="nav-icon">⚙</span>Konfigurasi</a>
+    </nav>
+    <div class="sidebar-bottom"><div class="support-card"><div class="support-icon">✳</div><strong>Butuh bantuan?</strong><span>Tim support siap membantu.</span><a href="mailto:bantuan@fyyapik.id">Hubungi support <b>→</b></a></div><a href="#logout" class="logout"><span>↪</span> Keluar dari akun</a></div>
+  </aside>
+  <main class="main-area">
+    <header class="topbar"><button class="menu-toggle" id="menuToggle" aria-label="Buka navigasi">☰</button><div class="breadcrumb"><span>FyyApik</span><i>/</i>{% block breadcrumb %}Dashboard{% endblock %}</div><div class="top-actions"><button class="icon-button" aria-label="Notifikasi">♧<span class="notification-dot"></span></button><div class="top-divider"></div><button class="profile"><span class="avatar">A</span><span class="profile-info"><b>Administrator</b><small>Admin sekolah</small></span><span class="chevron">⌄</span></button></div></header>
+    <section class="page-content">{% block content %}{% endblock %}</section>
+    <footer class="footer"><span>© 2026 <b>FyyApik</b> · Dikembangkan dengan <span class="heart">♥</span> oleh FyyGroup.id</span><span>Versi 1.0.0 <i></i> Sistem aman & terenkripsi</span></footer>
+  </main>
+</div>
+<div class="mobile-overlay" id="mobileOverlay"></div>
+{% block scripts %}{% endblock %}
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body></html>
