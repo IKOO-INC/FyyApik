@@ -1,27 +1,188 @@
-const menuToggle=document.getElementById('menuToggle'),sidebar=document.getElementById('sidebar'),overlay=document.getElementById('mobileOverlay');
-const appShell=document.getElementById('appShell'),collapseToggle=document.getElementById('sidebarCollapse');
-const sidebarStorageKey='fyyapik-sidebar-collapsed';
-function setSidebarCollapsed(collapsed){if(!appShell||!collapseToggle)return;appShell.classList.toggle('sidebar-collapsed',collapsed);collapseToggle.setAttribute('aria-pressed',String(collapsed));collapseToggle.setAttribute('aria-label',collapsed?'Perluas sidebar':'Ciutkan sidebar');collapseToggle.title=collapsed?'Perluas sidebar':'Ciutkan sidebar';collapseToggle.innerHTML=collapsed?'<i class="fa-solid fa-angles-right"></i>':'<i class="fa-solid fa-angles-left"></i>';try{localStorage.setItem(sidebarStorageKey,String(collapsed))}catch(_){}}
-try{if(window.matchMedia('(min-width: 992px)').matches&&localStorage.getItem(sidebarStorageKey)==='true')setSidebarCollapsed(true)}catch(_){}
-collapseToggle?.addEventListener('click',()=>setSidebarCollapsed(!appShell.classList.contains('sidebar-collapsed')));
-document.querySelectorAll('.group-title').forEach(button=>button.addEventListener('click',()=>{if(appShell?.classList.contains('sidebar-collapsed'))setSidebarCollapsed(false)}));
-function closeMenu(){sidebar?.classList.remove('sidebar-open');overlay?.classList.remove('visible')}
-menuToggle?.addEventListener('click',()=>{sidebar.classList.toggle('sidebar-open');overlay.classList.toggle('visible')});overlay?.addEventListener('click',closeMenu);
-const input=document.getElementById('studentSearch'),results=document.getElementById('searchResults');
-let studentRecords=window.studentData||[];
-const money=n=>'Rp. '+Number(n||0).toLocaleString('id-ID');
-function setText(id,text){const el=document.getElementById(id);if(el)el.textContent=text}
-function fillStudent(s){
- if(!s)return;
- document.getElementById('emptyState').hidden=true;document.getElementById('studentDetail').hidden=false;
- setText('detailInitial',s.name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase());setText('detailName',s.name);setText('detailId',s.id);setText('detailClass',s.class);
- setText('infoId',s.id);setText('infoBirth',s.birth);setText('infoEmail',s.email);setText('infoPhone',s.phone);setText('infoAddress',s.address);setText('infoMother',s.mother);
- setText('detailBalance',money(s.balance));setText('walletId',s.id);setText('dailyLimit',money(s.daily_limit));setText('dailySpent',money(s.daily_spent));setText('dailyRemaining',money(Math.max(0,s.daily_limit-s.daily_spent)));setText('weeklyLimit',money(s.weekly_limit));setText('weeklySpent',money(s.weekly_spent));setText('weeklyRemaining',money(Math.max(0,s.weekly_limit-s.weekly_spent)));
- const dp=document.getElementById('dailyProgress'),wp=document.getElementById('weeklyProgress');if(dp)dp.style.width=Math.min(100,(s.daily_spent/Math.max(s.daily_limit,1))*100)+'%';if(wp)wp.style.width=Math.min(100,(s.weekly_spent/Math.max(s.weekly_limit,1))*100)+'%';
- document.querySelectorAll('.student-option').forEach(b=>b.classList.toggle('chosen',b.dataset.id===s.id));if(input)input.value=s.name;results?.classList.remove('open');
-}
-window.selectStudent=id=>fillStudent(studentRecords.find(s=>s.id===id));
-function renderResults(matches){if(!results)return;results.innerHTML='';if(!matches.length){results.innerHTML='<div class="no-results">Siswa tidak ditemukan. Coba nama atau nomor induk lain.</div>';}else{matches.forEach(s=>{const b=document.createElement('button');b.className='result-item';b.innerHTML=`<span class="student-initial">${s.name.slice(0,2)}</span><span><b></b><small></small></span>`;b.querySelector('b').textContent=s.name;b.querySelector('small').textContent=s.id+' · '+s.class;b.addEventListener('click',()=>fillStudent(s));results.appendChild(b)})}results.classList.add('open')}
-input?.addEventListener('input',()=>{const q=input.value.trim().toLowerCase();if(!q){results.classList.remove('open');return}renderResults(studentRecords.filter(s=>s.name.toLowerCase().includes(q)||s.id.toLowerCase().includes(q)||s.class.toLowerCase().includes(q)).slice(0,8))});
-input?.addEventListener('focus',()=>{if(input.value.trim())input.dispatchEvent(new Event('input'))});input?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const q=input.value.toLowerCase();const found=studentRecords.find(s=>s.name.toLowerCase().includes(q)||s.id.toLowerCase().includes(q));if(found)fillStudent(found)}});document.addEventListener('click',e=>{if(results&&!e.target.closest('.search-box'))results.classList.remove('open')});
-window.showToast=message=>{let t=document.querySelector('.toast-message');if(!t){t=document.createElement('div');t.className='toast-message';document.body.appendChild(t)}t.textContent=message;t.classList.add('toast-show');clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>t.classList.remove('toast-show'),2600)};
+(() => {
+  const shell = document.getElementById('appShell');
+  const sidebar = document.getElementById('sidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  const closeSidebar = () => {
+    sidebar?.classList.remove('sidebar-open');
+    backdrop?.classList.remove('visible');
+  };
+
+  document.getElementById('mobileMenu')?.addEventListener('click', () => {
+    sidebar?.classList.add('sidebar-open');
+    backdrop?.classList.add('visible');
+  });
+  document.getElementById('sidebarClose')?.addEventListener('click', closeSidebar);
+  backdrop?.addEventListener('click', closeSidebar);
+  sidebar?.querySelectorAll('a').forEach(link => link.addEventListener('click', closeSidebar));
+
+  const collapseButton = document.getElementById('sidebarCollapse');
+  const collapseKey = 'fyyapik-sidebar-collapsed';
+  const setCollapsed = collapsed => {
+    if (!shell || !collapseButton) return;
+    shell.classList.toggle('sidebar-collapsed', collapsed);
+    collapseButton.setAttribute('aria-pressed', String(collapsed));
+    collapseButton.setAttribute('aria-label', collapsed ? 'Perluas sidebar' : 'Ciutkan sidebar');
+    collapseButton.title = collapsed ? 'Perluas sidebar' : 'Ciutkan sidebar';
+    collapseButton.innerHTML = `<i class="fa-solid ${collapsed ? 'fa-angles-right' : 'fa-angles-left'}"></i>`;
+    try { localStorage.setItem(collapseKey, String(collapsed)); } catch (_) {}
+  };
+  try {
+    if (window.matchMedia('(min-width: 992px)').matches && localStorage.getItem(collapseKey) === 'true') {
+      setCollapsed(true);
+    }
+  } catch (_) {}
+  collapseButton?.addEventListener('click', () => setCollapsed(!shell?.classList.contains('sidebar-collapsed')));
+
+  document.querySelectorAll('[data-nav-group]').forEach(button => {
+    button.addEventListener('click', () => {
+      if (shell?.classList.contains('sidebar-collapsed')) setCollapsed(false);
+      const name = button.dataset.navGroup;
+      const submenu = document.querySelector(`[data-subnav="${name}"]`);
+      const isOpen = button.getAttribute('aria-expanded') === 'true';
+      button.setAttribute('aria-expanded', String(!isOpen));
+      submenu?.classList.toggle('show', !isOpen);
+    });
+  });
+
+  const globalSearch = document.getElementById('globalSearch');
+  const globalResults = document.getElementById('globalSearchResults');
+  const menuEntries = [...document.querySelectorAll('.sidebar-nav a')].map(link => ({
+    href: link.getAttribute('href'),
+    title: link.textContent.trim(),
+    icon: link.querySelector('i')?.className || 'fa-solid fa-arrow-right',
+  }));
+  const hideGlobalResults = () => globalResults?.classList.remove('show');
+  const renderGlobalResults = query => {
+    if (!globalResults || !query) { hideGlobalResults(); return; }
+    const matches = menuEntries.filter(item => item.title.toLowerCase().includes(query.toLowerCase())).slice(0, 7);
+    globalResults.innerHTML = '';
+    if (!matches.length) {
+      const empty = document.createElement('div');
+      empty.className = 'no-results';
+      empty.textContent = 'Tidak ada menu yang cocok.';
+      globalResults.appendChild(empty);
+    } else {
+      matches.forEach(item => {
+        const link = document.createElement('a');
+        link.className = 'global-result';
+        link.href = item.href;
+        const icon = document.createElement('i');
+        icon.className = item.icon;
+        const label = document.createElement('span');
+        label.textContent = item.title;
+        const hint = document.createElement('small');
+        hint.textContent = item.href;
+        link.append(icon, label, hint);
+        link.addEventListener('click', hideGlobalResults);
+        globalResults.appendChild(link);
+      });
+    }
+    globalResults.classList.add('show');
+  };
+  globalSearch?.addEventListener('input', () => renderGlobalResults(globalSearch.value.trim()));
+  globalSearch?.addEventListener('focus', () => renderGlobalResults(globalSearch.value.trim()));
+  globalSearch?.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { globalSearch.value = ''; hideGlobalResults(); globalSearch.blur(); }
+    if (event.key === 'Enter') globalResults?.querySelector('a')?.click();
+  });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('.global-search-wrap')) hideGlobalResults();
+  });
+  document.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault(); globalSearch?.focus(); globalSearch?.select();
+    }
+  });
+
+  const themeButton = document.getElementById('themeToggle');
+  const setTheme = dark => {
+    document.body.classList.toggle('dark', dark);
+    if (themeButton) {
+      themeButton.innerHTML = `<i class="fa-regular ${dark ? 'fa-sun' : 'fa-moon'}"></i>`;
+      themeButton.setAttribute('aria-label', dark ? 'Aktifkan tema terang' : 'Aktifkan tema gelap');
+      themeButton.title = dark ? 'Tema terang' : 'Tema gelap';
+    }
+    try { localStorage.setItem('fyyapik-theme', dark ? 'dark' : 'light'); } catch (_) {}
+  };
+  try { setTheme(localStorage.getItem('fyyapik-theme') === 'dark'); } catch (_) { setTheme(false); }
+  themeButton?.addEventListener('click', () => setTheme(!document.body.classList.contains('dark')));
+
+  document.getElementById('fullscreenToggle')?.addEventListener('click', async () => {
+    try {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      else await document.exitFullscreen();
+    } catch (_) { window.showToast?.('Mode layar penuh tidak tersedia di browser ini.'); }
+  });
+
+  const input = document.getElementById('studentSearch');
+  const results = document.getElementById('searchResults');
+  const studentRecords = window.studentData || [];
+  const money = value => 'Rp ' + Number(value || 0).toLocaleString('id-ID');
+  const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value ?? '—'; };
+  const fillStudent = student => {
+    if (!student) return;
+    const emptyState = document.getElementById('emptyState');
+    const detail = document.getElementById('studentDetail');
+    if (emptyState) emptyState.hidden = true;
+    if (detail) detail.hidden = false;
+    setText('detailInitial', student.name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase());
+    setText('detailName', student.name); setText('detailId', student.id); setText('detailClass', student.class);
+    setText('infoId', student.id); setText('infoBirth', student.birth); setText('infoEmail', student.email);
+    setText('infoPhone', student.phone); setText('infoAddress', student.address); setText('infoMother', student.mother);
+    setText('detailBalance', money(student.balance)); setText('walletId', student.id);
+    setText('dailyLimit', money(student.daily_limit)); setText('dailySpent', money(student.daily_spent));
+    setText('dailyRemaining', money(Math.max(0, student.daily_limit - student.daily_spent)));
+    setText('weeklyLimit', money(student.weekly_limit)); setText('weeklySpent', money(student.weekly_spent));
+    setText('weeklyRemaining', money(Math.max(0, student.weekly_limit - student.weekly_spent)));
+    const daily = document.getElementById('dailyProgress');
+    const weekly = document.getElementById('weeklyProgress');
+    if (daily) daily.style.width = `${Math.min(100, (student.daily_spent / Math.max(student.daily_limit, 1)) * 100)}%`;
+    if (weekly) weekly.style.width = `${Math.min(100, (student.weekly_spent / Math.max(student.weekly_limit, 1)) * 100)}%`;
+    if (input) input.value = student.name;
+    document.querySelectorAll('.student-option').forEach(button => button.classList.toggle('chosen', button.dataset.id === student.id));
+    hideStudentResults();
+  };
+  window.selectStudent = id => fillStudent(studentRecords.find(student => student.id === id));
+  document.querySelectorAll('.student-option').forEach(button => button.addEventListener('click', () => window.selectStudent(button.dataset.id)));
+  function hideStudentResults() { results?.classList.remove('open'); }
+  function renderStudentResults(matches) {
+    if (!results) return;
+    results.replaceChildren();
+    if (!matches.length) {
+      const empty = document.createElement('div'); empty.className = 'no-results';
+      empty.textContent = 'Siswa tidak ditemukan. Coba nama atau nomor induk lain.'; results.appendChild(empty);
+    } else {
+      matches.forEach(student => {
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'result-item';
+        const initials = document.createElement('span'); initials.className = 'student-initial'; initials.textContent = student.name.slice(0, 2);
+        const copy = document.createElement('span'); const name = document.createElement('b'); name.textContent = student.name;
+        const meta = document.createElement('small'); meta.textContent = `${student.id} · ${student.class}`;
+        copy.append(name, meta); button.append(initials, copy); button.addEventListener('click', () => fillStudent(student)); results.appendChild(button);
+      });
+    }
+    results.classList.add('open');
+  }
+  input?.addEventListener('input', () => {
+    const query = input.value.trim().toLowerCase();
+    if (!query) { hideStudentResults(); return; }
+    renderStudentResults(studentRecords.filter(student => student.name.toLowerCase().includes(query) || student.id.toLowerCase().includes(query) || student.class.toLowerCase().includes(query)).slice(0, 8));
+  });
+  input?.addEventListener('focus', () => { if (input.value.trim()) input.dispatchEvent(new Event('input')); });
+  input?.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const query = input.value.trim().toLowerCase();
+      const found = studentRecords.find(student => student.name.toLowerCase().includes(query) || student.id.toLowerCase().includes(query) || student.class.toLowerCase().includes(query));
+      if (found) fillStudent(found);
+    }
+    if (event.key === 'Escape') hideStudentResults();
+  });
+  document.addEventListener('click', event => { if (results && !event.target.closest('.student-search-wrap')) hideStudentResults(); });
+
+  window.showToast = message => {
+    let toast = document.querySelector('.toast-message');
+    if (!toast) { toast = document.createElement('div'); toast.className = 'toast-message'; document.body.appendChild(toast); }
+    toast.textContent = message; toast.classList.add('toast-show');
+    clearTimeout(window.toastTimer); window.toastTimer = setTimeout(() => toast.classList.remove('toast-show'), 2600);
+  };
+})();

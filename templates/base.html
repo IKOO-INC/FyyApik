@@ -1,70 +1,104 @@
 <!doctype html>
 <html lang="id">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f7fb">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9fafb">
   <title>{% block title %}FyyApik · Sistem Informasi Sekolah{% endblock %}</title>
   <link href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='vendor/fontawesome/css/all.min.css') }}" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=20261221-3">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=20261221-5">
 </head>
 <body>
 <div class="app-shell" id="appShell">
-  <aside class="sidebar d-flex flex-column" id="sidebar">
-    <a class="brand d-flex align-items-center gap-2 text-decoration-none" href="/">
-      <span class="brand-mark"><i class="fa-solid fa-graduation-cap"></i></span><span>Fyy<span>Apik</span></span>
-    </a>
-    <div class="school-switch d-flex align-items-center gap-2">
-      <span class="school-avatar"><i class="fa-solid fa-school"></i></span>
-      <span class="school-copy"><strong>Roudlatul Ulum</strong><small>Tahun ajaran 2026/2027</small></span>
-      <i class="fa-solid fa-chevron-down ms-auto small text-secondary"></i>
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+  <aside class="sidebar" id="sidebar" aria-label="Navigasi utama">
+    <div class="sidebar-brand-row">
+      <a class="brand" href="/" aria-label="FyyApik Dashboard">
+        <span class="brand-mark"><i class="fa-solid fa-graduation-cap"></i></span>
+        <span class="brand-wordmark">Fyy<span>Apik</span></span>
+      </a>
+      <button type="button" class="sidebar-close" id="sidebarClose" aria-label="Tutup navigasi"><i class="fa-solid fa-xmark"></i></button>
     </div>
-    <nav class="navigation nav flex-column">
-      <div class="nav-caption">MENU UTAMA</div>
-      <a class="nav-link {{ 'active' if active == 'dashboard' else '' }}" aria-label="Dashboard" title="Dashboard" href="/"><i class="fa-solid fa-chart-pie"></i><span>Dashboard</span></a>
-      <div class="nav-caption mt-3">MANAJEMEN SEKOLAH</div>
-      <a class="nav-link" aria-label="Data siswa" title="Data siswa" href="/data-siswa"><i class="fa-solid fa-user-graduate"></i><span>Data siswa</span><i class="fa-solid fa-chevron-right ms-auto nav-chevron"></i></a>
-      <a class="nav-link" aria-label="Wali kelas" title="Wali kelas" href="/akademik/kelas"><i class="fa-solid fa-chalkboard-user"></i><span>Wali kelas</span><i class="fa-solid fa-chevron-right ms-auto nav-chevron"></i></a>
-      <a class="nav-link" aria-label="Keuangan" title="Keuangan" href="/keuangan"><i class="fa-solid fa-wallet"></i><span>Keuangan</span><i class="fa-solid fa-chevron-right ms-auto nav-chevron"></i></a>
-      <div class="nav-caption mt-3">TRANSAKSI</div>
-      <div class="nav-group">
-        <button type="button" class="nav-link group-title" aria-label="Teller" title="Teller"><i class="fa-solid fa-cash-register"></i><span>Teller</span><i class="fa-solid fa-chevron-down ms-auto nav-chevron"></i></button>
-        <a class="sub-link" href="/teller/pembayaran-tagihan">Pembayaran tagihan</a><a class="sub-link" href="/teller/angsuran">Angsuran tagihan</a>
-      </div>
-      <div class="nav-group">
-        <button type="button" class="nav-link group-title {{ 'active' if active == 'cek-saldo' else '' }}" aria-label="Dompet" title="Dompet"><i class="fa-solid fa-credit-card"></i><span>Dompet</span><i class="fa-solid fa-chevron-down ms-auto nav-chevron"></i></button>
-        <a class="sub-link {{ 'sub-active' if active == 'cek-saldo' else '' }}" href="/dompet/cek-saldo">Cek saldo</a><a class="sub-link" href="/dompet/setor-tunai">Setor tunai</a><a class="sub-link" href="/dompet/tarik-tunai">Tarik tunai</a><a class="sub-link" href="/dompet/laporan">Laporan transaksi</a>
-      </div>
-      <a class="nav-link" aria-label="Tabungan" title="Tabungan" href="/tabungan"><i class="fa-solid fa-piggy-bank"></i><span>Tabungan</span><i class="fa-solid fa-chevron-right ms-auto nav-chevron"></i></a>
-      <a class="nav-link" aria-label="Kesiswaan" title="Kesiswaan" href="/kesiswaan"><i class="fa-solid fa-people-group"></i><span>Kesiswaan</span><i class="fa-solid fa-chevron-right ms-auto nav-chevron"></i></a>
-      <a class="nav-link" aria-label="Kegiatan KBM" title="Kegiatan KBM" href="/kegiatan-kbm"><i class="fa-solid fa-book-open"></i><span>Kegiatan KBM</span><i class="fa-solid fa-chevron-right ms-auto nav-chevron"></i></a>
-      <a class="nav-link" aria-label="Absensi" title="Absensi" href="/absensi"><i class="fa-solid fa-calendar-check"></i><span>Absensi</span><i class="fa-solid fa-chevron-right ms-auto nav-chevron"></i></a>
-      <a class="nav-link" aria-label="Ujian CBT" title="Ujian CBT" href="/ujian-cbt"><i class="fa-solid fa-laptop-file"></i><span>Ujian CBT</span><i class="fa-solid fa-chevron-right ms-auto nav-chevron"></i></a>
-      <div class="nav-caption mt-3">PENGATURAN</div>
-      <a class="nav-link" aria-label="Konfigurasi" title="Konfigurasi" href="/konfigurasi"><i class="fa-solid fa-gear"></i><span>Konfigurasi</span></a>
+    <nav class="sidebar-nav" aria-label="Menu utama">
+      <section class="nav-section">
+        <p class="nav-section-label">MENU UTAMA</p>
+        <a class="side-link {{ 'active' if active == 'dashboard' else '' }}" href="/" title="Dashboard"><i class="fa-solid fa-chart-pie"></i><span>Dashboard</span></a>
+      </section>
+      <section class="nav-section">
+        <p class="nav-section-label">MANAJEMEN SEKOLAH</p>
+        <a class="side-link {{ 'active' if active == 'data-siswa' else '' }}" href="/data-siswa" title="Data siswa"><i class="fa-solid fa-user-graduate"></i><span>Data siswa</span></a>
+        <a class="side-link {{ 'active' if active == 'akademik/kelas' else '' }}" href="/akademik/kelas" title="Wali kelas"><i class="fa-solid fa-chalkboard-user"></i><span>Wali kelas</span></a>
+        <a class="side-link {{ 'active' if active == 'keuangan' else '' }}" href="/keuangan" title="Keuangan"><i class="fa-solid fa-wallet"></i><span>Keuangan</span></a>
+      </section>
+      <section class="nav-section">
+        <p class="nav-section-label">TRANSAKSI</p>
+        <div class="side-group {{ 'group-active' if active.startswith('teller/') else '' }}">
+          <button class="side-link side-group-toggle" type="button" data-nav-group="teller" aria-expanded="{{ 'true' if active.startswith('teller/') else 'false' }}" title="Teller"><i class="fa-solid fa-cash-register"></i><span>Teller</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
+          <div class="side-subnav {{ 'show' if active.startswith('teller/') else '' }}" data-subnav="teller">
+            <a class="side-sublink {{ 'active' if active == 'teller/pembayaran-tagihan' else '' }}" href="/teller/pembayaran-tagihan">Pembayaran tagihan</a>
+            <a class="side-sublink {{ 'active' if active == 'teller/angsuran' else '' }}" href="/teller/angsuran">Angsuran tagihan</a>
+          </div>
+        </div>
+        <div class="side-group {{ 'group-active' if active.startswith('dompet/') or active == 'cek-saldo' else '' }}">
+          <button class="side-link side-group-toggle" type="button" data-nav-group="dompet" aria-expanded="{{ 'true' if active.startswith('dompet/') or active == 'cek-saldo' else 'false' }}" title="Dompet"><i class="fa-solid fa-credit-card"></i><span>Dompet</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
+          <div class="side-subnav {{ 'show' if active.startswith('dompet/') or active == 'cek-saldo' else '' }}" data-subnav="dompet">
+            <a class="side-sublink {{ 'active' if active == 'cek-saldo' else '' }}" href="/dompet/cek-saldo">Cek saldo</a>
+            <a class="side-sublink {{ 'active' if active == 'dompet/setor-tunai' else '' }}" href="/dompet/setor-tunai">Setor tunai</a>
+            <a class="side-sublink {{ 'active' if active == 'dompet/tarik-tunai' else '' }}" href="/dompet/tarik-tunai">Tarik tunai</a>
+            <a class="side-sublink {{ 'active' if active == 'dompet/laporan' else '' }}" href="/dompet/laporan">Laporan transaksi</a>
+          </div>
+        </div>
+        <a class="side-link {{ 'active' if active == 'tabungan' else '' }}" href="/tabungan" title="Tabungan"><i class="fa-solid fa-piggy-bank"></i><span>Tabungan</span></a>
+      </section>
+      <section class="nav-section">
+        <p class="nav-section-label">AKADEMIK</p>
+        <a class="side-link {{ 'active' if active == 'kesiswaan' else '' }}" href="/kesiswaan" title="Kesiswaan"><i class="fa-solid fa-people-group"></i><span>Kesiswaan</span></a>
+        <a class="side-link {{ 'active' if active == 'kegiatan-kbm' else '' }}" href="/kegiatan-kbm" title="Kegiatan KBM"><i class="fa-solid fa-book-open"></i><span>Kegiatan KBM</span></a>
+        <a class="side-link {{ 'active' if active == 'absensi' else '' }}" href="/absensi" title="Absensi"><i class="fa-solid fa-calendar-check"></i><span>Absensi</span></a>
+        <a class="side-link {{ 'active' if active == 'ujian-cbt' else '' }}" href="/ujian-cbt" title="Ujian CBT"><i class="fa-solid fa-laptop-file"></i><span>Ujian CBT</span></a>
+      </section>
+      <section class="nav-section">
+        <p class="nav-section-label">PENGATURAN</p>
+        <a class="side-link {{ 'active' if active == 'konfigurasi' else '' }}" href="/konfigurasi" title="Konfigurasi"><i class="fa-solid fa-gear"></i><span>Konfigurasi</span></a>
+      </section>
     </nav>
-    <div class="sidebar-bottom mt-auto">
-      <div class="support-card"><div class="support-icon"><i class="fa-regular fa-circle-question"></i></div><strong>Butuh bantuan?</strong><small>Tim support siap membantu.</small><a href="mailto:bantuan@fyyapik.id">Hubungi support <i class="fa-solid fa-arrow-right ms-1"></i></a></div>
-      <a href="#logout" class="logout"><i class="fa-solid fa-arrow-right-from-bracket me-2"></i>Keluar dari akun</a>
+    <div class="sidebar-bottom">
+      <div class="sidebar-help"><span class="help-icon"><i class="fa-regular fa-circle-question"></i></span><div><strong>Butuh bantuan?</strong><small>Tim support siap membantu.</small><a href="mailto:bantuan@fyyapik.id">Hubungi support <i class="fa-solid fa-arrow-right"></i></a></div></div>
+      <div class="sidebar-version">FyyApik <span>v1.0.0</span></div>
     </div>
   </aside>
-  <div class="mobile-overlay" id="mobileOverlay"></div>
-  <main class="main-area">
-    <header class="topbar navbar bg-white px-3 px-lg-4">
-      <button class="menu-toggle btn btn-light btn-sm me-2" id="menuToggle" aria-label="Buka navigasi"><i class="fa-solid fa-bars"></i></button>
-      <button class="sidebar-collapse btn btn-light btn-sm me-3" id="sidebarCollapse" type="button" aria-label="Ciutkan sidebar" aria-pressed="false" title="Ciutkan sidebar"><i class="fa-solid fa-angles-left"></i></button>
-      <div class="breadcrumb-line"><span>FyyApik</span><i class="fa-solid fa-chevron-right mx-2"></i>{% block breadcrumb %}Dashboard{% endblock %}</div>
-      <div class="top-actions ms-auto d-flex align-items-center gap-3">
-        <button class="icon-button btn btn-light position-relative" aria-label="Notifikasi"><i class="fa-regular fa-bell"></i><span class="notification-dot"></span></button>
-        <span class="top-divider"></span>
-        <button class="profile btn d-flex align-items-center gap-2 p-0"><span class="avatar">A</span><span class="profile-info text-start"><b>Administrator</b><small>Admin sekolah</small></span><i class="fa-solid fa-chevron-down small text-secondary"></i></button>
+
+  <div class="main-area">
+    <header class="topbar">
+      <button class="icon-action mobile-menu" id="mobileMenu" type="button" aria-label="Buka navigasi"><i class="fa-solid fa-bars"></i></button>
+      <button class="icon-action desktop-collapse" id="sidebarCollapse" type="button" aria-label="Ciutkan sidebar" aria-pressed="false" title="Ciutkan sidebar"><i class="fa-solid fa-angles-left"></i></button>
+      <div class="global-search-wrap">
+        <i class="fa-solid fa-magnifying-glass search-leading"></i>
+        <input id="globalSearch" class="global-search" type="search" placeholder="Cari menu, modul, atau halaman..." autocomplete="off" aria-label="Cari menu dan halaman">
+        <kbd>Ctrl K</kbd>
+        <div class="global-search-results" id="globalSearchResults"></div>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-action d-none d-md-grid" id="fullscreenToggle" type="button" title="Layar penuh" aria-label="Layar penuh"><i class="fa-solid fa-expand"></i></button>
+        <button class="icon-action" id="themeToggle" type="button" title="Ganti tema" aria-label="Ganti tema"><i class="fa-regular fa-moon"></i></button>
+        <button class="icon-action notification-action" type="button" title="Notifikasi" aria-label="Notifikasi"><i class="fa-regular fa-bell"></i><span class="notification-dot"></span></button>
+        <span class="topbar-divider"></span>
+        <button class="user-menu" type="button" aria-label="Menu administrator"><span class="user-avatar">A</span><span class="user-meta"><strong>Administrator</strong><small>Admin sekolah</small></span><i class="fa-solid fa-chevron-down user-chevron"></i></button>
       </div>
     </header>
-    <section class="page-content container-fluid">{% block content %}{% endblock %}</section>
-    <footer class="footer d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 px-lg-4"><span>© 2026 <b>FyyApik</b> · Dikembangkan dengan <i class="fa-solid fa-heart heart"></i> oleh FyyGroup.id <span class="footer-divider">·</span> Designed &amp; developed by <a class="template-credit" href="https://datadropx.net" target="_blank" rel="noopener noreferrer">DataDropX</a></span><span><i class="fa-solid fa-circle-check text-success me-1"></i> Sistem aman & terenkripsi <span class="footer-divider">·</span> Versi 1.0.0</span></footer>
-  </main>
+    <main class="page-main">
+      <div class="page-breadcrumb"><a href="/">FyyApik</a><i class="fa-solid fa-chevron-right"></i><span>{% block breadcrumb %}Dashboard{% endblock %}</span></div>
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="app-footer">
+      <span>© 2026 <strong>FyyApik</strong> · Dikembangkan oleh FyyGroup.id</span>
+      <span class="footer-template-credit">Designed &amp; developed by <a href="https://datadropx.net" target="_blank" rel="noopener noreferrer">DataDropX</a></span>
+    </footer>
+  </div>
 </div>
 {% block scripts %}{% endblock %}
 <script src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
-</body></html>
+</body>
+</html>

@@ -20,7 +20,10 @@ def rupiah(value):
 @app.route("/")
 def dashboard():
     labels = [(date.today() - timedelta(days=i)).strftime("%d %b") for i in range(13, -1, -1)]
-    return render_template("dashboard.html", students=STUDENTS, chart_labels=labels, active="dashboard")
+    today = date.today()
+    months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"]
+    today_label = f"{today.day} {months[today.month - 1]} {today.year}"
+    return render_template("dashboard.html", students=STUDENTS, chart_labels=labels, today_label=today_label, active="dashboard")
 
 @app.route("/dompet/cek-saldo")
 def cek_saldo():
