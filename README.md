@@ -1,6 +1,6 @@
 # FyyApik
 
-Starter web app for a school academic and finance information system, built with Python Flask. The interface is inspired by the provided FyyApik screenshots and uses demo records to showcase the admin dashboard and student wallet balance lookup.
+A Flask/Jinja school and wallet prototype with two separate portals: Admin and User/Wali. The landing page at `/` lets visitors choose a portal.
 
 ## Run locally
 
@@ -11,13 +11,26 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Open http://localhost:5000. For development preview the Flask app binds to `0.0.0.0:5000`.
+Open http://localhost:5000. Flask binds to `0.0.0.0:5000`.
 
-## Included
+## Demo accounts
 
-- Responsive school admin dashboard with transaction, attendance, and quick-action summaries.
-- Student wallet balance search by name, student ID, or class, and student detail/transaction-limit views.
-- Demo API endpoints: `GET /api/students?q=...` and `GET /api/students/<student_id>`.
-- Navigation placeholders for future school, academic, attendance, and finance modules.
+- Admin: `admin` / `admin123`
+- User/wali: `wali01` / `wali123` (linked to the first sample student)
 
-All records are sample data held in `app.py`; connect a database and authentication before using with real student or financial information.
+The login page displays these prototype credentials. Do not reuse them for a live school system.
+
+## Prototype features
+
+- `/admin`: student count, combined wallet balance, recent transactions.
+- `/admin/siswa`: sample student directory and deposit/withdraw form. Withdrawals reject insufficient balances; successful transactions adjust the wallet balance and append a transaction record.
+- `/admin/transaksi`: transaction history.
+- `/user`: linked student's wallet balance, daily/weekly usage limits, announcement, and transaction history.
+- `/dompet/cek-saldo`: admin-only student balance lookup.
+- `GET /api/students?q=...`, `GET /api/students/<student_id>` (admin session required), and `POST /api/admin/transactions` (admin session required).
+
+## JSON data store and deployment caveat
+
+`data/db.json` is the initial JSON data file, organized as arrays for `users`, `students`, `transactions`, and `announcements`. Locally, changes are written back to this file (or to `FYYAPIK_DATA_FILE` if set). The seed data contains demonstration records only.
+
+Vercel serverless filesystems are not durable. On Vercel, the prototype copies the seed data to `/tmp/fyyapik-db.json`, which is temporary and can reset or diverge between function instances. It is for preview/demo only—not a persistent database. Before storing real student, authentication, or financial data, connect a persistent store (such as Supabase/Postgres), set a strong `SECRET_KEY`, and replace the demo accounts with real authentication/authorization. The JSON file currently contains sample profile fields; remove or replace all demo records before production use.

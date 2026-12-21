@@ -1,0 +1,73 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import app as app_module
+from api.index import app as vercel_app
+from werkzeug.test import Client
+from werkzeug.wrappers import Response
+
+
+class PortalTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        app_module.DATA_FILE = Path(self.temp_dir.name) / "db.json"
+        app_module.app.config.update(TESTING=True, SECRET_KEY="test-only-secret")
+        self.client = app_module.app.test_client()
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def login(self, role, username, password):
+        return self.client.post("/login", data={"role": role, "username": username, "password": password})
+
+    def test_home_and_static_files_do_not_redirect(self):
+        home = self.client.get("/")
+        self.assertEqual(home.status_code, 200)
+        self.assertEqual(home.location, None)
+        for path in ("/static/style.css", "/static/portal.css", "/static/app.js"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                response.close()
+
+    def test_vercel_rewrite_restores_home_and_static_path(self):
+        client = Client(vercel_app, Response)
+        home = client.get("/api/index?__vercel_path=%2F")
+        self.assertEqual(home.status_code, 200)
+        css = client.get("/api/index?__vercel_path=%2Fstatic%2Fportal.css")
+        self.assertEqual(css.status_code, 200)
+        self.assertIn("text/css", css.content_type)
+        css.close()
+        # The function's direct path must never bounce back to a rewritten root.
+        self.assertEqual(client.get("/api/index").status_code, 200)
+
+    def test_admin_transaction_is_written_and_visible_to_user(self):
+        self.login("admin", "admin", "admin123")
+        response = self.client.post(
+            "/api/admin/transactions",
+            json={"student_id": "2351389023", "type": "setor", "amount": 50000, "description": "Setoran tes"},
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json["student"]["balance"], 50244)
+        self.client.post("/logout")
+        self.login("user", "wali01", "wali123")
+        portal = self.client.get("/user")
+        self.assertEqual(portal.status_code, 200)
+        self.assertIn(b"50.244", portal.data)
+        self.assertIn(b"Setoran tes", portal.data)
+
+    def test_admin_is_protected_and_insufficient_withdrawal_rejected(self):
+        guarded = self.client.get("/admin", follow_redirects=True)
+        self.assertEqual(guarded.request.path, "/login")
+        self.login("admin", "admin", "admin123")
+        response = self.client.post(
+            "/api/admin/transactions",
+            json={"student_id": "2351389023", "type": "tarik", "amount": 10000},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Saldo siswa tidak mencukupi", response.json["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

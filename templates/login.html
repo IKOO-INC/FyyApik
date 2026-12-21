@@ -1,0 +1,9 @@
+{% extends 'base.html' %}
+{% block title %}Masuk {{ 'Admin' if role == 'admin' else 'User' }} · FyyApik{% endblock %}
+{% block breadcrumb %}Masuk · {{ 'Admin' if role == 'admin' else 'User' }}{% endblock %}
+{% block content %}
+<div class="login-wrap"><section class="surface-card login-card"><span class="quick-icon {{ 'quick-indigo' if role == 'admin' else 'quick-green' }}"><i class="fa-solid {{ 'fa-shield-halved' if role == 'admin' else 'fa-user' }}"></i></span><span class="page-kicker">PORTAL {{ 'ADMIN' if role == 'admin' else 'USER' }}</span><h1>Masuk ke akun</h1><p>Gunakan akun demo prototipe untuk melanjutkan.</p>
+{% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="prototype-notice notice-error">{{ message }}</div>{% endfor %}{% endwith %}
+<form method="post" action="/login" class="login-form"><input type="hidden" name="role" value="{{ role }}"><input type="hidden" name="next" value="{{ next_path }}"><label class="form-label" for="username">Username</label><input class="form-control" id="username" name="username" autocomplete="username" required><label class="form-label mt-3" for="password">Password</label><input class="form-control" id="password" name="password" type="password" autocomplete="current-password" required><button class="btn btn-primary w-100 mt-4" type="submit">Masuk ke portal</button></form>
+<div class="demo-credentials"><strong>Akun demo</strong><span>{{ 'admin / admin123' if role == 'admin' else 'wali01 / wali123' }}</span></div><a class="text-link d-inline-block mt-3" href="/">← Kembali pilih portal</a></section></div>
+{% endblock %}

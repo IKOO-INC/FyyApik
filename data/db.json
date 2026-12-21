@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "users": [
+    {
+      "id": "usr-admin-01",
+      "username": "admin",
+      "display_name": "Administrator",
+      "role": "admin",
+      "student_id": null,
+      "password_hash": "scrypt:32768:8:1$B09pGimz3ZZMQRxc$319c4352e5264b12104cdc27a7f788bdc384230dec93fed14974b4ad77daa05c37a185500902bc0f67e76cf4cde8b08f5b69a9b14b7513372f2043f6a756eb5c"
+    },
+    {
+      "id": "usr-parent-01",
+      "username": "wali01",
+      "display_name": "Wali Santri",
+      "role": "user",
+      "student_id": "2351389023",
+      "password_hash": "scrypt:32768:8:1$LuRwHHHbjVPcpHIR$693893b015dfde870eccbff9baee36c3c657bb9e201d687147bc83fd23cd18cbe16e2b93252dec091306116febc19f1bb26b1fe42f9998dc7f615eb92566035e"
+    }
+  ],
+  "students": [
+    {
+      "id": "2351389023",
+      "name": "M. FARHAN MUNIFUDIN",
+      "class": "0 - SANTRI MUKIM PUTRA",
+      "balance": 244,
+      "daily_limit": 15000,
+      "daily_spent": 2000,
+      "weekly_limit": 85000,
+      "weekly_spent": 2000,
+      "status": "Aktif",
+      "email": "faafyy@proton.me",
+      "phone": "085165081922",
+      "birth": "KEBUMEN, 0000-00-00",
+      "address": "KARANGSAMBUNG",
+      "mother": "Nasiroh",
+      "mother_job": "BURUH TANI/PERKEBUNAN",
+      "mother_phone": "6287883753344",
+      "classes": [
+        "SMK Teknologi Informasi · XII ANI ANIMASI (2025/2026)",
+        "Yayasan Roudlatul Ulum · 0 SANTRI MUKIM PUTRA (2026/2027)"
+      ]
+    },
+    {
+      "id": "2410320433",
+      "name": "FARHAN MUALIF",
+      "class": "7 7B",
+      "balance": 125000,
+      "daily_limit": 25000,
+      "daily_spent": 8000,
+      "weekly_limit": 125000,
+      "weekly_spent": 18000,
+      "status": "Aktif",
+      "email": "farhan@example.com",
+      "phone": "081234567890",
+      "birth": "KEBUMEN, 12-04-2012",
+      "address": "KEBUMEN",
+      "mother": "Siti",
+      "mother_job": "WIRASWASTA",
+      "mother_phone": "081234567890",
+      "classes": [
+        "SMP Roudlatul Ulum · VII B (2026/2027)"
+      ]
+    },
+    {
+      "id": "S01250074",
+      "name": "Muhammad Farhan najib",
+      "class": "8 8B",
+      "balance": 78000,
+      "daily_limit": 20000,
+      "daily_spent": 5000,
+      "weekly_limit": 100000,
+      "weekly_spent": 15000,
+      "status": "Aktif",
+      "email": "najib@example.com",
+      "phone": "081234567891",
+      "birth": "KEBUMEN, 03-06-2011",
+      "address": "PETANAHAN",
+      "mother": "Aminah",
+      "mother_job": "PEDAGANG",
+      "mother_phone": "081234567891",
+      "classes": [
+        "SMP Roudlatul Ulum · VIII B (2026/2027)"
+      ]
+    },
+    {
+      "id": "212221",
+      "name": "MUHAMMAD FARHAN SAIFULL0H",
+      "class": "7 7B",
+      "balance": 54000,
+      "daily_limit": 15000,
+      "daily_spent": 0,
+      "weekly_limit": 85000,
+      "weekly_spent": 0,
+      "status": "Aktif",
+      "email": "saiful@example.com",
+      "phone": "081234567892",
+      "birth": "KEBUMEN, 22-01-2013",
+      "address": "ADIMULYO",
+      "mother": "Maryam",
+      "mother_job": "IBU RUMAH TANGGA",
+      "mother_phone": "081234567892",
+      "classes": [
+        "SMP Roudlatul Ulum · VII B (2026/2027)"
+      ]
+    },
+    {
+      "id": "S01260031",
+      "name": "Farhan Saputra",
+      "class": "7 Calon Santri Putra SMP",
+      "balance": 32000,
+      "daily_limit": 15000,
+      "daily_spent": 1500,
+      "weekly_limit": 85000,
+      "weekly_spent": 4500,
+      "status": "Aktif",
+      "email": "saputra@example.com",
+      "phone": "081234567893",
+      "birth": "KEBUMEN, 11-08-2013",
+      "address": "GOMBONG",
+      "mother": "Dewi",
+      "mother_job": "WIRASWASTA",
+      "mother_phone": "081234567893",
+      "classes": [
+        "SMP Roudlatul Ulum · VII (2026/2027)"
+      ]
+    },
+    {
+      "id": "2410320469",
+      "name": "M FARHAN HUSAENI",
+      "class": "0 SANTRI MUKIM PUTRA",
+      "balance": 91000,
+      "daily_limit": 15000,
+      "daily_spent": 4000,
+      "weekly_limit": 85000,
+      "weekly_spent": 12000,
+      "status": "Aktif",
+      "email": "husaeni@example.com",
+      "phone": "081234567894",
+      "birth": "KEBUMEN, 05-05-2012",
+      "address": "KARANGSAMBUNG",
+      "mother": "Khodijah",
+      "mother_job": "PETANI",
+      "mother_phone": "081234567894",
+      "classes": [
+        "Yayasan Roudlatul Ulum · 0 SANTRI MUKIM PUTRA (2026/2027)"
+      ]
+    }
+  ],
+  "transactions": [
+    {
+      "id": "TRX-20260618-001",
+      "student_id": "2351389023",
+      "type": "setor",
+      "amount": 100000,
+      "description": "Top up saldo awal",
+      "created_at": "2026-06-18T09:42:00",
+      "actor": "Teller",
+      "status": "Berhasil"
+    },
+    {
+      "id": "TRX-20260617-001",
+      "student_id": "2351389023",
+      "type": "tarik",
+      "amount": 12000,
+      "description": "Pembelian kantin",
+      "created_at": "2026-06-17T12:16:00",
+      "actor": "Kantin sekolah",
+      "status": "Berhasil"
+    },
+    {
+      "id": "TRX-20260616-001",
+      "student_id": "2410320433",
+      "type": "setor",
+      "amount": 50000,
+      "description": "Setoran wali santri",
+      "created_at": "2026-06-16T10:05:00",
+      "actor": "Teller",
+      "status": "Berhasil"
+    },
+    {
+      "id": "TRX-20260615-001",
+      "student_id": "S01250074",
+      "type": "tarik",
+      "amount": 7000,
+      "description": "Pembelian kantin",
+      "created_at": "2026-06-15T11:30:00",
+      "actor": "Kantin sekolah",
+      "status": "Berhasil"
+    }
+  ],
+  "announcements": [
+    {
+      "id": "ANN-001",
+      "title": "Selamat datang di FyyApik",
+      "message": "Pantau saldo dompet dan transaksi sekolah dari satu tempat.",
+      "published": true,
+      "created_at": "2026-06-18"
+    }
+  ]
+}

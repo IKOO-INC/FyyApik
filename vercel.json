@@ -12,7 +12,7 @@
   ],
   "functions": {
     "api/index.py": {
-      "includeFiles": "templates/**,public/static/**"
+      "includeFiles": "templates/**,public/static/**,data/**"
     }
   }
 }

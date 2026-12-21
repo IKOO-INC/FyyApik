@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}Beranda · FyyApik{% endblock %}
+{% block breadcrumb %}Pilih portal{% endblock %}
+{% block content %}
+<div class="page-heading"><span class="page-kicker"><i class="fa-solid fa-sparkles"></i> SATU SISTEM, DUA PORTAL</span><h1>Selamat datang di FyyApik</h1><p>Pilih area sesuai peran Anda. Portal admin mengelola data dan transaksi; portal user memantau saldo dan riwayat.</p></div>
+<div class="row g-4 portal-choice-grid">
+  <div class="col-12 col-lg-6"><article class="surface-card portal-choice portal-admin"><span class="quick-icon quick-indigo"><i class="fa-solid fa-shield-halved"></i></span><span class="page-kicker">UNTUK PENGELOLA SEKOLAH</span><h2>Portal Admin</h2><p>Kelola siswa, pantau total saldo, lakukan setoran atau penarikan, dan tinjau seluruh riwayat transaksi dompet.</p><a href="/login?role=admin" class="btn btn-primary">Masuk sebagai admin <i class="fa-solid fa-arrow-right ms-2"></i></a></article></div>
+  <div class="col-12 col-lg-6"><article class="surface-card portal-choice portal-user"><span class="quick-icon quick-green"><i class="fa-solid fa-user"></i></span><span class="page-kicker">UNTUK WALI / PENGGUNA</span><h2>Portal User</h2><p>Lihat saldo dompet siswa yang terhubung, batas penggunaan, pengumuman, dan riwayat transaksi terbaru.</p><a href="/login?role=user" class="btn btn-success">Masuk sebagai user <i class="fa-solid fa-arrow-right ms-2"></i></a></article></div>
+</div>
+<div class="prototype-notice"><i class="fa-solid fa-circle-info"></i><span><strong>Mode prototipe:</strong> data contoh disimpan dalam file JSON. Akun demo belum untuk penggunaan operasional atau data siswa nyata.</span></div>
+{% endblock %}
