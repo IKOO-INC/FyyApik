@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "users": [
     {
       "id": "usr-admin-01",
@@ -338,6 +338,7 @@
     }
   ],
   "payments": [],
+  "topup_requests": [],
   "savings_transactions": [],
   "infaq_transactions": []
 }

@@ -13,3 +13,15 @@
 .admin-login-wrap .page-kicker{color:#2563eb}
 .admin-login-wrap .login-form .form-control:focus{border-color:#60a5fa;box-shadow:0 0 0 .2rem rgba(37,99,235,.13)}
 .admin-login-wrap .login-form .btn-primary{--bs-btn-bg:#2563eb;--bs-btn-border-color:#2563eb;--bs-btn-hover-bg:#1d4ed8;--bs-btn-hover-border-color:#1d4ed8;--bs-btn-active-bg:#1e40af;--bs-btn-active-border-color:#1e40af;--bs-btn-focus-shadow-rgb:37,99,235}
+
+.dashboard-summary-link{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.8rem .9rem;border-radius:10px;background:#f8fafc;color:#344054;text-decoration:none;font-size:.88rem}
+.dashboard-summary-link span{display:flex;align-items:center;gap:.6rem}
+.dashboard-summary-link span i{color:#64748b}
+.dashboard-summary-link strong{color:#111827;font-size:1.15rem}
+.dashboard-summary-link:hover{background:#f1f5f9;color:#111827}
+.dashboard-announcement{display:flex;align-items:center;gap:.85rem;padding:.9rem 1rem;border-radius:12px;background:#f7f8ff;color:#344054;text-decoration:none}
+.dashboard-announcement>i:first-child{color:#6366f1}
+.dashboard-announcement span{display:grid;gap:.2rem}
+.dashboard-announcement small{color:#667085}
+.dashboard-announcement:hover{background:#eef0ff;color:#111827}
+.status-failed{background:#fef2f2;color:#b91c1c}

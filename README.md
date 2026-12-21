@@ -22,14 +22,14 @@ Open http://localhost:5000. Flask binds to `0.0.0.0:5000`.
 - `/siswa/dasboard` is the student/nasabah dashboard.
 - `/admin/dasboard` is the school admin dashboard (`/admin/dashboard` is also accepted).
 
-These are prototype credentials, not for a live school system.
+These are prototype credentials, not for a live school system. Sessions have an eight-hour sliding lifetime and logout revokes the current per-user session version; state-changing forms and endpoints require CSRF tokens, and authenticated responses are sent with no-store cache headers. Set a strong `SECRET_KEY` in production; the app now refuses to start on Vercel without it.
 
 ## Student/Nasabah portal
 
 After login, `/siswa/dasboard` opens the student/nasabah dashboard. `/siswa`, `/siswa/home`, `/nasabah`, and `/user` remain compatible aliases. The portal uses the existing shared application shell and responsive dashboard components.
 
 - `/siswa/wallet`: current balance, spending limits, top-up and transaction history.
-- `/siswa/wallet/top_up`: preset/custom top up, validated from Rp 15.000 to Rp 5.000.000. In this demo, confirming immediately adds funds; no payment gateway is connected.
+- `/siswa/wallet/top_up`: submit a top-up request from Rp 15.000 to Rp 5.000.000. It remains pending and does not credit the wallet until an admin verifies receipt under `/admin/topup`; this is manual verification, not a payment gateway.
 - `/siswa/daftar-tagihan`: monthly/non-monthly bill lists, session cart, and wallet checkout; insufficient balance is rejected.
 - `/siswa/riwayat-pembayaran`: completed bill payments and installments.
 - `/siswa/angsuran`: pay an eligible bill in partial amounts.
@@ -44,11 +44,12 @@ After login, `/siswa/dasboard` opens the student/nasabah dashboard. `/siswa`, `/
 - `/admin`: redirects to the appropriate admin dashboard when signed in, or to `/admin/login` otherwise.
 - `/admin/siswa`: student directory and deposit/withdraw form. Withdrawals reject insufficient balances.
 - `/admin/transaksi`: transaction history.
+- `/admin/topup`: manually verify or reject pending student top-up requests; approval posts one linked wallet transaction and cannot be applied twice.
 - `/dompet/cek-saldo`: admin-only student balance lookup.
 - `GET /api/students?q=...`, `GET /api/students/<student_id>` (admin session required), and `POST /api/admin/transactions` (admin session required).
 
 ## JSON data store and deployment caveat
 
-`data/db.json` is the prototype data source. It includes `users`, `students`, `transactions`, `announcements`, `bills`, `payments`, `savings_transactions`, and `infaq_transactions`. Locally, changes are written back to this file (or to `FYYAPIK_DATA_FILE` if set).
+`data/db.json` is the prototype data source. It includes `users`, `students`, `transactions`, `announcements`, `bills`, `payments`, `topup_requests`, `savings_transactions`, and `infaq_transactions` (schema version 2). Locally, changes are written back to this file (or to `FYYAPIK_DATA_FILE` if set).
 
 Vercel serverless filesystems are not durable. On Vercel, the prototype copies seed data to `/tmp/fyyapik-db.json`, which is temporary and can reset or diverge between function instances. It is for preview/demo only—not persistent storage. Top-up, bills, savings and infaq are simulations and must not be used to process real funds. Before storing real student, authentication, or financial data, connect a persistent store (such as Supabase/Postgres), set a strong `SECRET_KEY`, and replace the demo accounts with real authentication/authorization. Remove or replace sample records before production use.

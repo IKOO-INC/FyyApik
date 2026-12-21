@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,13 +15,53 @@ class PortalTests(unittest.TestCase):
         app_module.DATA_FILE = Path(self.temp_dir.name) / "db.json"
         app_module.app.config.update(TESTING=True, SECRET_KEY="test-only-secret")
         self.client = app_module.app.test_client()
+        self.csrf = None
 
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    @staticmethod
+    def csrf_from(response):
+        match = re.search(rb'name="_csrf_token" value="([^"]+)"', response.data)
+        if not match:
+            raise AssertionError("CSRF token was not rendered in the form")
+        return match.group(1).decode()
+
+    def post_form(self, path, data=None, **kwargs):
+        payload = dict(data or {})
+        payload["_csrf_token"] = self.csrf
+        return self.client.post(path, data=payload, **kwargs)
+
     def login(self, role="nasabah", username="siswa01", password="siswa123"):
         endpoint = "/admin/login" if role == "admin" else "/"
-        return self.client.post(endpoint, data={"username": username, "password": password})
+        page = self.client.get(endpoint)
+        response = self.client.post(endpoint, data={
+            "username": username,
+            "password": password,
+            "_csrf_token": self.csrf_from(page),
+        })
+        if response.status_code == 302:
+            dashboard = "/admin/dasboard" if role == "admin" else "/siswa/dasboard"
+            rendered_dashboard = self.client.get(dashboard)
+            self.csrf = self.csrf_from(rendered_dashboard)
+        return response
+
+    def test_json_schema_upgrade_preserves_existing_records(self):
+        db = app_module.load_db()
+        original_student_ids = [item["id"] for item in db["students"]]
+        original_transactions = len(db["transactions"])
+        db["schema_version"] = 1
+        db.pop("topup_requests", None)
+        app_module.save_db(db)
+        migrated = app_module.load_db()
+        self.assertEqual(migrated["schema_version"], 2)
+        self.assertEqual(migrated["topup_requests"], [])
+        self.assertEqual([item["id"] for item in migrated["students"]], original_student_ids)
+        self.assertEqual(len(migrated["transactions"]), original_transactions)
+
+    def test_unimplemented_routes_do_not_render_fake_success_pages(self):
+        self.assertEqual(self.client.get("/absensi").status_code, 404)
+        self.assertEqual(self.client.get("/kegiatan-kbm").status_code, 404)
 
     def test_home_and_static_files_do_not_redirect(self):
         home = self.client.get("/")
@@ -41,9 +82,13 @@ class PortalTests(unittest.TestCase):
             with self.subTest(path=path):
                 response = self.client.get(path, follow_redirects=True)
                 self.assertEqual(response.status_code, 200)
-                self.assertIn(b"Layanan siswa", response.data)
+                self.assertIn(b"RINGKASAN SISWA", response.data)
                 self.assertIn(b"M. FARHAN MUNIFUDIN", response.data)
-        for path in ("/siswa/wallet", "/siswa/wallet/top_up", "/siswa/daftar-tagihan", "/siswa/profile", "/siswa/angsuran", "/siswa/tabungan", "/siswa/infaq", "/siswa/pendidikan", "/siswa/notifications"):
+        dashboard = self.client.get("/siswa/dasboard")
+        self.assertNotIn(b"Layanan siswa", dashboard.data)
+        self.assertIn(b"data-nav-group=\"student-finance\"", dashboard.data)
+        self.assertNotIn(b"topbar-divider", dashboard.data)
+        for path in ("/siswa/wallet", "/siswa/wallet/top_up", "/siswa/daftar-tagihan", "/siswa/riwayat-pembayaran", "/siswa/profile", "/siswa/angsuran", "/siswa/tabungan", "/siswa/infaq", "/siswa/pendidikan", "/siswa/notifications"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 200)
 
@@ -66,29 +111,35 @@ class PortalTests(unittest.TestCase):
         client = Client(vercel_app, Response)
         base_url = "https://fyyapik.vercel.app"
         try:
+            login_page = client.get("/api/index?__vercel_path=%2F", base_url=base_url)
             response = client.post(
                 "/api/index?__vercel_path=%2F",
-                data={"username": "siswa01", "password": "siswa123"},
+                data={"username": "siswa01", "password": "siswa123", "_csrf_token": self.csrf_from(login_page)},
                 base_url=base_url,
             )
             self.assertEqual(response.status_code, 302)
             self.assertEqual(response.location, "/siswa/dasboard")
+            cookie = response.headers.get("Set-Cookie", "")
+            self.assertIn("HttpOnly", cookie)
+            self.assertIn("Secure", cookie)
+            self.assertIn("SameSite=Lax", cookie)
             dashboard = client.get(
                 "/api/index?__vercel_path=%2Fsiswa%2Fhome",
                 base_url=base_url,
             )
             self.assertEqual(dashboard.status_code, 200)
-            self.assertIn(b"Layanan siswa", dashboard.data)
+            self.assertIn(b"RINGKASAN SISWA", dashboard.data)
             # When a rewrite marker is absent, the function fallback must not
             # redirect the authenticated browser back into a rewrite loop.
             fallback = client.get("/api/index", base_url=base_url)
             self.assertEqual(fallback.status_code, 200)
-            self.assertIn(b"Layanan siswa", fallback.data)
+            self.assertIn(b"RINGKASAN SISWA", fallback.data)
 
             admin_client = Client(vercel_app, Response)
+            admin_login_page = admin_client.get("/api/index?__vercel_path=%2Fadmin%2Flogin", base_url=base_url)
             admin_login = admin_client.post(
                 "/api/index?__vercel_path=%2Fadmin%2Flogin",
-                data={"username": "admin", "password": "admin123"},
+                data={"username": "admin", "password": "admin123", "_csrf_token": self.csrf_from(admin_login_page)},
                 base_url=base_url,
             )
             self.assertEqual(admin_login.status_code, 302)
@@ -99,18 +150,90 @@ class PortalTests(unittest.TestCase):
         finally:
             app_module.app.config.update(SESSION_COOKIE_SECURE=old_secure)
 
+    def test_invalid_credentials_and_role_sessions(self):
+        student_page = self.client.get("/")
+        bad_student = self.client.post("/", data={"username": "siswa01", "password": "wrong", "_csrf_token": self.csrf_from(student_page)})
+        self.assertEqual(bad_student.status_code, 200)
+        self.assertIn(b"tidak sesuai", bad_student.data)
+        admin_page = self.client.get("/admin/login")
+        bad_admin = self.client.post("/admin/login", data={"username": "siswa01", "password": "siswa123", "_csrf_token": self.csrf_from(admin_page)})
+        self.assertEqual(bad_admin.status_code, 200)
+        self.assertIn(b"tidak sesuai", bad_admin.data)
+        self.login()
+        with self.client.session_transaction() as current_session:
+            self.assertTrue(current_session.permanent)
+        denied = self.client.get("/admin/dasboard")
+        self.assertEqual(denied.status_code, 302)
+        self.assertEqual(denied.location, "/siswa/dasboard")
+
+    def test_topup_rejection_and_student_admin_isolation(self):
+        self.login()
+        request_response = self.post_form("/siswa/wallet/top_up", {"amount": "20000"})
+        self.assertEqual(request_response.status_code, 302)
+        request_id = app_module.load_db()["topup_requests"][0]["id"]
+        denied_page = self.client.get("/admin/topup")
+        self.assertEqual(denied_page.status_code, 302)
+        self.assertEqual(denied_page.location, "/siswa/dasboard")
+        denied_action = self.post_form(f"/admin/topup/{request_id}/approve")
+        self.assertEqual(denied_action.status_code, 302)
+        db = app_module.load_db()
+        self.assertEqual(db["students"][0]["balance"], 244)
+        self.assertEqual(db["topup_requests"][0]["status"], "Menunggu Verifikasi")
+        self.post_form("/logout")
+        self.login("admin", "admin", "admin123")
+        rejected = self.post_form(f"/admin/topup/{request_id}/reject")
+        self.assertEqual(rejected.status_code, 302)
+        db = app_module.load_db()
+        self.assertEqual(db["students"][0]["balance"], 244)
+        self.assertEqual(db["topup_requests"][0]["status"], "Ditolak")
+        self.assertEqual(len(db["transactions"]), 4)
+
+    def test_csrf_required_and_logout_invalidates_session(self):
+        self.login()
+        missing_token = self.client.post("/logout")
+        self.assertEqual(missing_token.status_code, 400)
+        self.assertEqual(self.client.get("/siswa/dasboard").status_code, 200)
+        old_cookie = self.client.get_cookie("session").value
+        logout = self.post_form("/logout")
+        self.assertEqual(logout.status_code, 302)
+        self.assertIn("no-store", logout.headers.get("Cache-Control", ""))
+        self.client.set_cookie("session", old_cookie)
+        replayed_cookie = self.client.get("/siswa/dasboard")
+        self.assertEqual(replayed_cookie.status_code, 302)
+        self.assertTrue(replayed_cookie.location.startswith("/?next="))
+        protected = self.client.get("/siswa/dasboard")
+        self.assertEqual(protected.status_code, 302)
+        self.assertTrue(protected.location.startswith("/?next="))
+
     def test_topup_validation_and_bill_checkout(self):
         self.login()
-        bad_topup = self.client.post("/siswa/wallet/top_up", data={"amount": "14999"}, follow_redirects=True)
-        self.assertIn(b"harus antara Rp 15.000", bad_topup.data)
-        good_topup = self.client.post("/siswa/wallet/top_up", data={"amount": "50000"})
+        bad_topup = self.post_form("/siswa/wallet/top_up", {"amount": "14999"}, follow_redirects=True)
+        self.assertIn(b"Nominal top up harus antara Rp 15.000", bad_topup.data)
+        good_topup = self.post_form("/siswa/wallet/top_up", {"amount": "50000"})
         self.assertEqual(good_topup.status_code, 302)
         db = app_module.load_db()
+        self.assertEqual(db["students"][0]["balance"], 244, "requests must not credit funds before admin verifies receipt")
+        request_id = db["topup_requests"][0]["id"]
+        self.assertEqual(db["topup_requests"][0]["status"], "Menunggu Verifikasi")
+        self.post_form("/logout")
+        self.login("admin", "admin", "admin123")
+        queue = self.client.get("/admin/topup")
+        self.assertEqual(queue.status_code, 200)
+        self.assertIn(request_id.encode(), queue.data)
+        approval = self.post_form(f"/admin/topup/{request_id}/approve")
+        self.assertEqual(approval.status_code, 302)
+        duplicate_approval = self.post_form(f"/admin/topup/{request_id}/approve", follow_redirects=True)
+        self.assertIn(b"sudah diproses", duplicate_approval.data)
+        db = app_module.load_db()
         self.assertEqual(db["students"][0]["balance"], 50244)
+        self.assertEqual(db["topup_requests"][0]["status"], "Disetujui")
+        self.assertEqual(len(db["transactions"]), 5)
+        self.post_form("/logout")
+        self.login()
         bill = db["bills"][0]
-        add = self.client.post(f"/siswa/cart/add/{bill['id']}")
+        add = self.post_form(f"/siswa/cart/add/{bill['id']}")
         self.assertEqual(add.status_code, 302)
-        checkout = self.client.post("/siswa/checkout")
+        checkout = self.post_form("/siswa/checkout")
         self.assertEqual(checkout.status_code, 302)
         db = app_module.load_db()
         self.assertEqual(db["students"][0]["balance"], 15244)
@@ -119,13 +242,19 @@ class PortalTests(unittest.TestCase):
 
     def test_student_profile_savings_infaq_and_installment_features(self):
         self.login()
-        profile = self.client.post("/siswa/profile", data={"email": "student@example.test", "phone": "081234567890"})
+        profile = self.post_form("/siswa/profile", {"email": "student@example.test", "phone": "081234567890"})
         self.assertEqual(profile.status_code, 302)
-        self.client.post("/siswa/tabungan", data={"action": "setor", "amount": "1500"})
-        self.client.post("/siswa/tabungan", data={"action": "tarik", "amount": "1000"})
-        self.client.post("/siswa/wallet/top_up", data={"amount": "15000"})
-        self.client.post("/siswa/angsuran", data={"bill_id": "BILL-001", "amount": "5000"})
-        self.client.post("/siswa/infaq", data={"amount": "1000", "note": "Infaq Jumat"})
+        self.post_form("/siswa/tabungan", {"action": "setor", "amount": "1500"})
+        self.post_form("/siswa/tabungan", {"action": "tarik", "amount": "1000"})
+        self.post_form("/siswa/wallet/top_up", {"amount": "15000"})
+        request_id = app_module.load_db()["topup_requests"][0]["id"]
+        self.post_form("/logout")
+        self.login("admin", "admin", "admin123")
+        self.post_form(f"/admin/topup/{request_id}/approve")
+        self.post_form("/logout")
+        self.login()
+        self.post_form("/siswa/angsuran", {"bill_id": "BILL-001", "amount": "5000"})
+        self.post_form("/siswa/infaq", {"amount": "1000", "note": "Infaq Jumat"})
 
         db = app_module.load_db()
         student = db["students"][0]
@@ -143,10 +272,14 @@ class PortalTests(unittest.TestCase):
         response = self.client.post(
             "/api/admin/transactions",
             json={"student_id": "2351389023", "type": "setor", "amount": 50000, "description": "Setoran tes"},
+            headers={"X-CSRF-Token": self.csrf},
         )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json["student"]["balance"], 50244)
-        self.client.post("/logout")
+        logout = self.client.post("/logout", data={"_csrf_token": self.csrf})
+        self.assertEqual(logout.status_code, 302)
+        self.assertIn("no-store", logout.headers.get("Cache-Control", ""))
+        self.assertEqual(self.client.get("/siswa/dasboard").status_code, 302)
         self.login()
         portal = self.client.get("/nasabah")
         self.assertEqual(portal.status_code, 200)
@@ -169,6 +302,7 @@ class PortalTests(unittest.TestCase):
         response = self.client.post(
             "/api/admin/transactions",
             json={"student_id": "2351389023", "type": "tarik", "amount": 10000},
+            headers={"X-CSRF-Token": self.csrf},
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("Saldo siswa tidak mencukupi", response.json["error"])

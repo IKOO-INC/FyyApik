@@ -1,8 +1,10 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
+import hmac
 import json
 import os
 from pathlib import Path
+import secrets
 import threading
 import uuid
 
@@ -10,9 +12,15 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from werkzeug.security import check_password_hash
 
 app = Flask(__name__, static_folder="public/static", static_url_path="/static")
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-only-change-this-secret")
+_is_vercel = os.environ.get("VERCEL", "").lower() in ("1", "true", "yes")
+_secret_key = os.environ.get("SECRET_KEY")
+if _is_vercel and not _secret_key:
+    raise RuntimeError("SECRET_KEY must be configured in the Vercel project environment.")
+app.config["SECRET_KEY"] = _secret_key or "dev-only-change-this-secret"
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=8)
+app.config["SESSION_REFRESH_EACH_REQUEST"] = True
 app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("VERCEL"))
+app.config["SESSION_COOKIE_SECURE"] = _is_vercel
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 SEED_FILE = Path(__file__).parent / "data" / "db.json"
@@ -22,23 +30,66 @@ DATA_FILE = Path(os.environ.get("FYYAPIK_DATA_FILE", "/tmp/fyyapik-db.json" if o
 _DB_LOCK = threading.RLock()
 
 
+def _csrf_token():
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+@app.before_request
+def validate_csrf_token():
+    if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+        return None
+    expected = session.get("_csrf_token")
+    supplied = request.form.get("_csrf_token") or request.headers.get("X-CSRF-Token", "")
+    if not expected or not supplied or not hmac.compare_digest(expected, supplied):
+        if request.is_json:
+            return jsonify(error="Token keamanan tidak valid. Muat ulang halaman lalu coba lagi."), 400
+        abort(400, description="Token keamanan tidak valid. Muat ulang halaman lalu coba lagi.")
+    return None
+
+
+@app.after_request
+def prevent_private_page_caching(response):
+    if (session.get("user_id") and not request.path.startswith("/static/")) or request.endpoint == "logout":
+        response.headers["Cache-Control"] = "no-store, private, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
+
 def _read_json(path):
     with path.open("r", encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def _migrate_db(db):
+    version = int(db.get("schema_version", 1))
+    if version < 2:
+        db.setdefault("topup_requests", [])
+        db["schema_version"] = 2
+    return db
 
 
 def load_db():
     with _DB_LOCK:
         if not DATA_FILE.exists():
             DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
-            seed = _read_json(SEED_FILE)
+            seed = _migrate_db(_read_json(SEED_FILE))
             if DATA_FILE != SEED_FILE:
                 DATA_FILE.write_text(json.dumps(seed, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             return seed
         try:
-            return _read_json(DATA_FILE)
+            db = _read_json(DATA_FILE)
+            original_version = int(db.get("schema_version", 1))
+            db = _migrate_db(db)
+            if original_version < 2:
+                save_db(db)
+            return db
         except (OSError, json.JSONDecodeError):
-            return _read_json(SEED_FILE)
+            return _migrate_db(_read_json(SEED_FILE))
 
 
 def save_db(db):
@@ -51,7 +102,18 @@ def save_db(db):
 
 def current_user():
     user_id = session.get("user_id")
-    return next((user for user in load_db()["users"] if user["id"] == user_id), None)
+    if not user_id:
+        return None
+    db = load_db()
+    user = next((item for item in db["users"] if item["id"] == user_id), None)
+    if (
+        not user
+        or user.get("active", True) is False
+        or session.get("_session_version") != user.get("session_version", 0)
+    ):
+        session.clear()
+        return None
+    return user
 
 
 def login_path(role):
@@ -84,7 +146,7 @@ def rupiah(value):
 
 @app.context_processor
 def inject_user():
-    return {"current_user": current_user(), "active": request.endpoint or ""}
+    return {"current_user": current_user(), "active": request.endpoint or "", "csrf_token": _csrf_token()}
 
 
 def _student(db, student_id):
@@ -122,7 +184,9 @@ def portal_home():
         user = next((item for item in db["users"] if item["username"] == username and item["role"] == "nasabah"), None)
         if user and check_password_hash(user["password_hash"], password):
             session.clear()
+            session.permanent = True
             session["user_id"] = user["id"]
+            session["_session_version"] = user.get("session_version", 0)
             next_path = request.form.get("next", "")
             if next_path.startswith("/siswa/") and not next_path.startswith("//"):
                 return redirect(next_path)
@@ -155,6 +219,13 @@ def api_index_fallback():
 @app.route("/logout", methods=["POST"])
 def logout():
     user = current_user()
+    if user:
+        with _DB_LOCK:
+            db = load_db()
+            stored_user = next((item for item in db["users"] if item["id"] == user["id"]), None)
+            if stored_user:
+                stored_user["session_version"] = stored_user.get("session_version", 0) + 1
+                save_db(db)
     session.clear()
     return redirect(url_for("admin_login" if user and user["role"] == "admin" else "portal_home"))
 
@@ -179,7 +250,9 @@ def admin_login():
         admin = next((item for item in db["users"] if item["username"] == username and item["role"] == "admin"), None)
         if admin and check_password_hash(admin["password_hash"], password):
             session.clear()
+            session.permanent = True
             session["user_id"] = admin["id"]
+            session["_session_version"] = admin.get("session_version", 0)
             next_path = request.form.get("next", "")
             if next_path.startswith("/admin/") and not next_path.startswith("//") and next_path != "/admin/login":
                 return redirect(next_path)
@@ -219,6 +292,57 @@ def admin_transactions():
     return render_template("admin_transactions.html", active="admin-transaksi", transactions=[_transaction_view(db, item) for item in transactions])
 
 
+@app.route("/admin/topup")
+@login_required("admin")
+def admin_topup_requests():
+    db = load_db()
+    students = {student["id"]: student for student in db["students"]}
+    requests = []
+    for item in sorted(db.get("topup_requests", []), key=lambda row: row["created_at"], reverse=True):
+        student = students.get(item["student_id"], {})
+        requests.append({**item, "student_name": student.get("name", "Siswa dihapus"), "student_class": student.get("class", "-")})
+    return render_template("admin_topups.html", active="admin-topups", topup_requests=requests)
+
+
+@app.route("/admin/topup/<request_id>/<action>", methods=["POST"])
+@login_required("admin")
+def resolve_topup_request(request_id, action):
+    if action not in ("approve", "reject"):
+        abort(404)
+    with _DB_LOCK:
+        db = load_db()
+        topup_request = next((item for item in db.get("topup_requests", []) if item["id"] == request_id), None)
+        if not topup_request:
+            abort(404)
+        if topup_request.get("status") != "Menunggu Verifikasi":
+            flash("Permintaan ini sudah diproses; saldo tidak diubah lagi.", "error")
+            return redirect(url_for("admin_topup_requests"))
+        student = _student(db, topup_request["student_id"])
+        if not student:
+            abort(409)
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        actor = current_user()["display_name"]
+        if action == "approve":
+            amount = int(topup_request["amount"])
+            if amount < 15000 or amount > 5000000:
+                abort(409)
+            student["balance"] += amount
+            transaction = _new_transaction(student["id"], "topup", amount, "Verifikasi isi saldo", actor)
+            transaction["created_at"] = now
+            transaction["topup_request_id"] = topup_request["id"]
+            db["transactions"].append(transaction)
+            topup_request["transaction_id"] = transaction["id"]
+            topup_request["status"] = "Disetujui"
+            flash("Dana sudah diverifikasi; saldo siswa diperbarui dan transaksi tercatat.", "success")
+        else:
+            topup_request["status"] = "Ditolak"
+            flash("Permintaan isi saldo ditolak; saldo tidak berubah.", "success")
+        topup_request["resolved_at"] = now
+        topup_request["resolved_by"] = actor
+        save_db(db)
+    return redirect(url_for("admin_topup_requests"))
+
+
 def _nasabah_context():
     db = load_db()
     user = current_user()
@@ -239,6 +363,9 @@ def _render_nasabah_page(view, **extra):
         "transactions": transactions[:20],
         "bills": bills,
         "announcement": announcement,
+        "unpaid_bill_count": sum(1 for bill in bills if bill["paid_amount"] < bill["amount"]),
+        "unpaid_bill_total": sum(max(0, bill["amount"] - bill["paid_amount"]) for bill in bills),
+        "topup_requests": sorted((item for item in db.get("topup_requests", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True),
         "payments": sorted((item for item in db.get("payments", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True),
     }
     context.update(extra)
@@ -280,12 +407,18 @@ def student_top_up():
             return redirect(url_for("student_top_up"))
         with _DB_LOCK:
             db, student, *_ = _nasabah_context()
-            student["balance"] += amount
-            transaction = _new_transaction(student["id"], "topup", amount, "Top up dompet", current_user()["display_name"])
-            db["transactions"].append(transaction)
+            topup_request = {
+                "id": "TOPUP-" + uuid.uuid4().hex[:10].upper(),
+                "student_id": student["id"],
+                "amount": amount,
+                "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "status": "Menunggu Verifikasi",
+                "requested_by": current_user()["display_name"],
+            }
+            db.setdefault("topup_requests", []).append(topup_request)
             save_db(db)
-        flash("Top up demo berhasil ditambahkan ke saldo.", "success")
-        return redirect(url_for("student_wallet", tab="saldo"))
+        flash("Permintaan isi saldo tercatat dan menunggu verifikasi admin. Saldo belum berubah.", "success")
+        return redirect(url_for("student_wallet", tab="topup"))
     _, student, *_ = _nasabah_context()
     return _render_nasabah_page("topup")
 
@@ -556,9 +689,8 @@ def user_transactions():
 
 
 @app.route("/<path:page>")
-def placeholder(page):
-    title = page.strip("/").replace("-", " ").replace("/", " · ").title()
-    return render_template("placeholder.html", page_title=title, active=page)
+def missing_page(page):
+    abort(404)
 
 
 if __name__ == "__main__":
