@@ -1,0 +1,24 @@
+{% extends 'student/base.html' %}
+{% set body_class = 'home-screen' %}
+{% set active = 'home' %}
+{% block title %}Home Siswa · FyyApik{% endblock %}
+{% block topbar %}{% endblock %}
+{% block content %}
+<div class="home-backdrop"></div><div class="home-content">
+  <header class="student-identity"><span class="student-avatar">{{ student.name[:1] }}</span><span class="identity-text"><strong>{{ student.name }}</strong><small><i class="fa-solid fa-graduation-cap"></i> {{ student.display_class or student['class'] }}</small></span><a class="notification-button" href="/siswa/notifications" aria-label="Notifikasi"><i class="fa-regular fa-bell"></i>{% if announcement %}<b></b>{% endif %}</a></header>
+  <section class="home-banner"><div class="banner-copy"><span>ASSALAMU'ALAIKUM</span><h1>Selamat belajar,<br>{{ (student.name.split(' ')[1] if student.name.split(' ')[0].endswith('.') else student.name.split(' ')[0])|title }}!</h1><p>Tetap semangat menuntut ilmu.</p></div><div class="banner-emblem"><i class="fa-solid fa-mosque"></i><span>FYYAPIK<br><small>PELAJAR BERPRESTASI</small></span></div><span class="banner-decoration decoration-one"></span><span class="banner-decoration decoration-two"></span></section>
+  <button class="wallet-balance-strip" type="button" id="balanceToggle" aria-label="Sembunyikan saldo"><span class="small-wallet-icon"><i class="fa-regular fa-wallet"></i></span><span class="balance-label"><small>Saldo Dompet</small><strong id="balanceValue">{{ student.balance|rupiah }}</strong></span><i class="fa-regular fa-eye-slash balance-eye"></i></button>
+  <section class="home-section"><h2><span class="section-small-icon"><i class="fa-regular fa-wallet"></i></span>Keuangan</h2><div class="feature-grid financial-grid">
+    <a class="feature-tile" href="/siswa/wallet"><span class="feature-icon icon-mint"><i class="fa-regular fa-wallet"></i></span><small>Dompet</small></a>
+    <a class="feature-tile" href="/siswa/daftar-tagihan"><span class="feature-icon icon-blue"><i class="fa-regular fa-rectangle-list"></i></span><small>Daftar Tagihan</small></a>
+    <a class="feature-tile" href="/siswa/riwayat-pembayaran"><span class="feature-icon icon-violet"><i class="fa-regular fa-clock"></i></span><small>Riwayat Pembayaran</small></a>
+    <a class="feature-tile" href="/siswa/angsuran"><span class="feature-icon icon-orange"><i class="fa-solid fa-money-bill-transfer"></i></span><small>Angsuran</small></a>
+    <a class="feature-tile" href="/siswa/tabungan"><span class="feature-icon icon-cyan"><i class="fa-solid fa-piggy-bank"></i></span><small>Tabungan</small></a>
+    <a class="feature-tile" href="/siswa/infaq"><span class="feature-icon icon-pink"><i class="fa-regular fa-heart"></i></span><small>Infaq</small></a>
+  </div></section>
+  <section class="home-section"><h2><span class="section-small-icon"><i class="fa-solid fa-graduation-cap"></i></span>Akademik</h2><div class="feature-grid single-feature"><a class="feature-tile" href="/siswa/pendidikan"><span class="feature-icon icon-blue"><i class="fa-solid fa-school"></i></span><small>Pendidikan</small></a></div></section>
+  <section class="home-section"><h2><span class="section-small-icon"><i class="fa-solid fa-border-all"></i></span>Lainnya</h2><div class="feature-grid"><a class="feature-tile" href="/siswa/notifications"><span class="feature-icon icon-pink"><i class="fa-regular fa-bell"></i></span><small>Informasi</small></a><a class="feature-tile" href="/siswa/profile"><span class="feature-icon icon-orange"><i class="fa-solid fa-award"></i></span><small>Profil</small></a></div></section>
+  {% if announcement %}<a class="announcement-strip" href="/siswa/notifications"><i class="fa-solid fa-bullhorn"></i><span><b>{{ announcement.title }}</b><small>{{ announcement.message }}</small></span><i class="fa-solid fa-chevron-right"></i></a>{% endif %}
+</div>
+<script>document.getElementById('balanceToggle').addEventListener('click',function(){const value=document.getElementById('balanceValue');const hidden=this.dataset.hidden==='1';value.textContent=hidden?'{{ student.balance|rupiah }}':'••••••';this.dataset.hidden=hidden?'0':'1';this.querySelector('.balance-eye').className=hidden?'fa-regular fa-eye-slash balance-eye':'fa-regular fa-eye balance-eye'});</script>
+{% endblock %}

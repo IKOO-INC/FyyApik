@@ -1,0 +1,10 @@
+{% extends 'student/base.html' %}
+{% set hide_bottom_nav = true %}
+{% set body_class = 'login-screen' %}
+{% block title %}Login Nasabah · FyyApik{% endblock %}
+{% block topbar %}<header class="login-brand"><span class="login-brand-mark"><i class="fa-solid fa-graduation-cap"></i></span><strong>Fyy<span>Apik</span></strong></header>{% endblock %}
+{% block content %}
+<section class="login-card student-card"><div class="login-card-icon"><i class="fa-solid fa-wallet"></i></div><span class="eyebrow">PORTAL SISWA / NASABAH</span><h1>Selamat datang</h1><p>Masuk untuk melihat dompet, tagihan, dan informasi sekolah Anda.</p>
+<form method="post" action="/"><input type="hidden" name="next" value="{{ next_path }}"><label for="username">Username / Nomor Induk</label><div class="login-input"><i class="fa-regular fa-user"></i><input id="username" name="username" autocomplete="username" placeholder="Masukkan username atau NIS" required></div><label for="password">Password</label><div class="login-input"><i class="fa-solid fa-lock"></i><input id="password" name="password" type="password" autocomplete="current-password" placeholder="Masukkan password" required></div><button class="green-button login-submit" type="submit">Masuk <i class="fa-solid fa-arrow-right"></i></button></form>
+<div class="login-demo"><i class="fa-solid fa-circle-info"></i><span>Akun demo: <b>siswa01</b> · Password: <b>siswa123</b></span></div><a class="admin-login-link" href="/admin">Login Admin sekolah <i class="fa-solid fa-arrow-up-right-from-square"></i></a></section>
+{% endblock %}

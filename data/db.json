@@ -10,35 +10,19 @@
       "password_hash": "scrypt:32768:8:1$B09pGimz3ZZMQRxc$319c4352e5264b12104cdc27a7f788bdc384230dec93fed14974b4ad77daa05c37a185500902bc0f67e76cf4cde8b08f5b69a9b14b7513372f2043f6a756eb5c"
     },
     {
-      "id": "usr-parent-01",
-      "username": "wali01",
-      "display_name": "Wali Santri",
-      "role": "nasabah",
-      "student_id": "2351389023",
-      "password_hash": "scrypt:32768:8:1$LuRwHHHbjVPcpHIR$693893b015dfde870eccbff9baee36c3c657bb9e201d687147bc83fd23cd18cbe16e2b93252dec091306116febc19f1bb26b1fe42f9998dc7f615eb92566035e"
-    },
-    {
       "id": "usr-student-01",
       "username": "siswa01",
       "display_name": "M. Farhan Munifudin",
-      "role": "siswa",
+      "role": "nasabah",
       "student_id": "2351389023",
       "password_hash": "scrypt:32768:8:1$t2ybcuYTe8VtsiVI$81489d20a385623924138536073a758178e82b113201b42703acf47c410ae6e9bf16840a010bf01088e33aab778eb0de3a7fa49887ed7e581cfee643def7d923"
-    },
-    {
-      "id": "usr-teacher-01",
-      "username": "guru01",
-      "display_name": "Guru Kelas 7B",
-      "role": "guru",
-      "class": "7 7B",
-      "password_hash": "scrypt:32768:8:1$sl6WdT0AEo7Tn4D4$f598c135ecad61fd6b1f480a2f41c02362ef64374de812cba4fd196ab99eca471c6c33ae506731db20c030f9749bfff65676abf1ceeb1e662820d578ce86d0da"
     }
   ],
   "students": [
     {
       "id": "2351389023",
       "name": "M. FARHAN MUNIFUDIN",
-      "class": "0 - SANTRI MUKIM PUTRA",
+      "class": "PENGURUS PUTRA (2026/2027)",
       "balance": 244,
       "daily_limit": 15000,
       "daily_spent": 2000,
@@ -55,7 +39,12 @@
       "classes": [
         "SMK Teknologi Informasi · XII ANI ANIMASI (2025/2026)",
         "Yayasan Roudlatul Ulum · 0 SANTRI MUKIM PUTRA (2026/2027)"
-      ]
+      ],
+      "father": "Imron Rosadi",
+      "father_job": "Wiraswasta",
+      "father_phone": "6285869151419",
+      "savings_balance": 250000,
+      "display_class": "Kelas Pengurus Putra"
     },
     {
       "id": "2410320433",
@@ -213,5 +202,142 @@
       "published": true,
       "created_at": "2026-06-18"
     }
-  ]
+  ],
+  "bills": [
+    {
+      "id": "BILL-001",
+      "student_id": "2351389023",
+      "title": "DENDA JAMAAH 40 HARI SYA'BAN 1447 H",
+      "category": "non-bulanan",
+      "school_year": "2025/2026",
+      "amount": 35000,
+      "paid_amount": 0,
+      "due_date": "2026-12-31",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-002",
+      "student_id": "2351389023",
+      "title": "ZIAROH AULIYA JAWA MADURA",
+      "category": "non-bulanan",
+      "school_year": "2025/2026",
+      "amount": 200000,
+      "paid_amount": 0,
+      "due_date": "2026-12-31",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-003",
+      "student_id": "2351389023",
+      "title": "HAUL KE 16 & KHATAMAN ALFIYAH IBNU MALIK",
+      "category": "non-bulanan",
+      "school_year": "2025/2026",
+      "amount": 1600000,
+      "paid_amount": 1000000,
+      "due_date": "2026-12-31",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-004",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH",
+      "category": "non-bulanan",
+      "school_year": "2026/2027",
+      "amount": 140000,
+      "paid_amount": 0,
+      "due_date": "2026-12-31",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-005",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH DESEMBER 2026",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-25",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-006",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH JANUARI 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-26",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-007",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH FEBRUARI 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-27",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-008",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH MARET 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-28",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-009",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH APRIL 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-29",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-010",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH MEI 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-30",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-011",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH JUNI 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-31",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-012",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH JULI 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2027-07-01",
+      "installment_allowed": true
+    }
+  ],
+  "payments": [],
+  "savings_transactions": [],
+  "infaq_transactions": []
 }

@@ -18,32 +18,31 @@ class PortalTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def login(self, role, username, password):
-        endpoint = "/admin" if role == "admin" else "/" if role in ("nasabah", "siswa", "guru") else "/login"
-        return self.client.post(endpoint, data={"role": role, "username": username, "password": password})
+    def login(self, role="nasabah", username="siswa01", password="siswa123"):
+        endpoint = "/admin" if role == "admin" else "/"
+        return self.client.post(endpoint, data={"username": username, "password": password})
 
     def test_home_and_static_files_do_not_redirect(self):
         home = self.client.get("/")
         self.assertEqual(home.status_code, 200)
-        self.assertEqual(home.location, None)
-        for path in ("/static/style.css", "/static/portal.css", "/static/app.js"):
+        self.assertIn(b"PORTAL SISWA / NASABAH", home.data)
+        for path in ("/static/style.css", "/static/portal.css", "/static/app.js", "/static/student.css"):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 response.close()
 
-    def test_root_logs_in_students_and_teachers_admin_logs_in_at_admin(self):
-        response = self.client.get("/")
-        self.assertIn(b"Login Nasabah", response.data)
-        self.assertIn(b"wali01 / wali123", response.data)
-        self.assertIn(b"guru01 / guru123", self.client.get("/?role=guru").data)
-        self.login("siswa", "siswa01", "siswa123")
-        self.assertEqual(self.client.get("/siswa").status_code, 200)
-        self.client.post("/logout")
-        self.login("guru", "guru01", "guru123")
-        teacher_page = self.client.get("/guru")
-        self.assertEqual(teacher_page.status_code, 200)
-        self.assertIn(b"Daftar siswa kelas 7 7B", teacher_page.data)
+    def test_siswa_is_nasabah_and_home_routes_share_the_same_portal(self):
+        self.login()
+        for path in ("/siswa", "/siswa/home", "/nasabah", "/user"):
+            with self.subTest(path=path):
+                response = self.client.get(path, follow_redirects=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(b"Keuangan", response.data)
+                self.assertIn(b"M. FARHAN MUNIFUDIN", response.data)
+        for path in ("/siswa/wallet", "/siswa/wallet/top_up", "/siswa/daftar-tagihan", "/siswa/profile", "/siswa/angsuran", "/siswa/tabungan", "/siswa/infaq", "/siswa/pendidikan", "/siswa/notifications"):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 200)
 
     def test_vercel_rewrite_restores_home_and_static_path(self):
         client = Client(vercel_app, Response)
@@ -53,13 +52,30 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(css.status_code, 200)
         self.assertIn("text/css", css.content_type)
         css.close()
-        # Whether the host preserves the original path or not, the function fallback is the nasabah form.
         fallback = client.get("/api/index")
         self.assertEqual(fallback.status_code, 200)
-        self.assertIn(b"Login Nasabah", fallback.data)
+        self.assertIn(b"PORTAL SISWA / NASABAH", fallback.data)
         self.assertIsNone(fallback.location)
 
-    def test_admin_transaction_is_written_and_visible_to_user(self):
+    def test_topup_validation_and_bill_checkout(self):
+        self.login()
+        bad_topup = self.client.post("/siswa/wallet/top_up", data={"amount": "14999"}, follow_redirects=True)
+        self.assertIn(b"harus antara Rp 15.000", bad_topup.data)
+        good_topup = self.client.post("/siswa/wallet/top_up", data={"amount": "50000"})
+        self.assertEqual(good_topup.status_code, 302)
+        db = app_module.load_db()
+        self.assertEqual(db["students"][0]["balance"], 50244)
+        bill = db["bills"][0]
+        add = self.client.post(f"/siswa/cart/add/{bill['id']}")
+        self.assertEqual(add.status_code, 302)
+        checkout = self.client.post("/siswa/checkout")
+        self.assertEqual(checkout.status_code, 302)
+        db = app_module.load_db()
+        self.assertEqual(db["students"][0]["balance"], 15244)
+        self.assertEqual(db["bills"][0]["paid_amount"], db["bills"][0]["amount"])
+        self.assertEqual(len(db["payments"]), 1)
+
+    def test_admin_transaction_is_written_and_visible_to_nasabah(self):
         self.login("admin", "admin", "admin123")
         response = self.client.post(
             "/api/admin/transactions",
@@ -68,13 +84,14 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json["student"]["balance"], 50244)
         self.client.post("/logout")
-        self.login("nasabah", "wali01", "wali123")
+        self.login()
         portal = self.client.get("/nasabah")
         self.assertEqual(portal.status_code, 200)
         self.assertIn(b"50.244", portal.data)
-        self.assertIn(b"Setoran tes", portal.data)
+        wallet = self.client.get("/siswa/wallet?tab=transaksi")
+        self.assertIn(b"Setoran tes", wallet.data)
 
-    def test_admin_is_protected_and_insufficient_withdrawal_rejected(self):
+    def test_admin_is_separate_and_insufficient_withdrawal_rejected(self):
         admin_login = self.client.get("/admin")
         self.assertEqual(admin_login.status_code, 200)
         self.assertIn(b"PORTAL ADMIN", admin_login.data)

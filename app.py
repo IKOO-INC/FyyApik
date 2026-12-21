@@ -63,8 +63,8 @@ def login_required(role=None):
                 target_role = role or request.args.get("role", "admin")
                 if target_role == "admin":
                     return redirect(url_for("admin_dashboard", next=request.path))
-                if target_role in ("nasabah", "siswa", "guru"):
-                    return redirect(url_for("portal_home", role=target_role, next=request.path))
+                if target_role in ("nasabah", "user", "siswa", "guru"):
+                    return redirect(url_for("portal_home", next=request.path))
                 return redirect(url_for("login", role=target_role, next=request.path))
             if role and user["role"] != role:
                 flash("Akun ini tidak memiliki akses ke halaman tersebut.", "error")
@@ -93,26 +93,35 @@ def _transaction_view(db, transaction):
     return {**transaction, "student_name": student["name"] if student else "Siswa dihapus", "student_class": student["class"] if student else "-"}
 
 
+def _new_transaction(student_id, transaction_type, amount, description, actor):
+    return {
+        "id": "TRX-" + uuid.uuid4().hex[:10].upper(),
+        "student_id": student_id,
+        "type": transaction_type,
+        "amount": amount,
+        "description": description,
+        "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "actor": actor,
+        "status": "Berhasil",
+    }
+
+
 @app.route("/", methods=["GET", "POST"])
 def portal_home():
-    role = request.values.get("role", "nasabah")
-    if role not in ("nasabah", "siswa", "guru"):
-        role = "nasabah"
     if request.method == "POST":
         db = load_db()
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        user = next((item for item in db["users"] if item["username"] == username and item["role"] == role), None)
+        user = next((item for item in db["users"] if item["username"] == username and item["role"] == "nasabah"), None)
         if user and check_password_hash(user["password_hash"], password):
             session.clear()
             session["user_id"] = user["id"]
             next_path = request.form.get("next", "")
             if next_path.startswith("/") and not next_path.startswith("//"):
                 return redirect(next_path)
-            destination = {"nasabah": "nasabah_dashboard", "siswa": "student_dashboard", "guru": "teacher_dashboard"}[role]
-            return redirect(url_for(destination))
-        flash("Username atau password tidak sesuai.", "error")
-    return render_template("entry_login.html", role=role, next_path=request.values.get("next", ""))
+            return redirect(url_for("student_dashboard"))
+        flash("Username atau password nasabah tidak sesuai.", "error")
+    return render_template("student/login.html", next_path=request.values.get("next", ""))
 
 
 @app.route("/api/index", methods=["GET", "POST"])
@@ -187,38 +196,247 @@ def admin_transactions():
     return render_template("admin_transactions.html", active="admin-transaksi", transactions=[_transaction_view(db, item) for item in transactions])
 
 
-@app.route("/siswa")
-@login_required("siswa")
-def student_dashboard():
-    db = load_db()
-    student = _student(db, current_user().get("student_id"))
-    if not student:
-        abort(404)
-    transactions = sorted((item for item in db["transactions"] if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True)
-    return render_template("role_dashboard.html", active="siswa", portal_role="siswa", student=student, students=[], transactions=transactions[:10])
-
-
-@app.route("/guru")
-@login_required("guru")
-def teacher_dashboard():
-    db = load_db()
-    teacher_class = current_user().get("class", "")
-    students = [item for item in db["students"] if item["class"] == teacher_class]
-    return render_template("role_dashboard.html", active="guru", portal_role="guru", student=None, students=students, transactions=[])
-
-
-@app.route("/nasabah")
-@app.route("/user")
-@login_required("nasabah")
-def nasabah_dashboard():
+def _nasabah_context():
     db = load_db()
     user = current_user()
     student = _student(db, user.get("student_id"))
     if not student:
         abort(404)
     transactions = sorted((item for item in db["transactions"] if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True)
+    bills = [item for item in db.get("bills", []) if item["student_id"] == student["id"]]
     announcement = next((item for item in reversed(db["announcements"]) if item.get("published")), None)
-    return render_template("user_dashboard.html", active="user", student=student, transactions=transactions[:10], announcement=announcement)
+    return db, student, transactions, bills, announcement
+
+
+@app.route("/siswa")
+@app.route("/siswa/home")
+@app.route("/nasabah")
+@app.route("/user")
+@login_required("nasabah")
+def student_dashboard():
+    db, student, transactions, bills, announcement = _nasabah_context()
+    return render_template("student/home.html", student=student, transactions=transactions[:5], bills=bills, announcement=announcement, hide_bottom_nav=False)
+
+
+@app.route("/siswa/wallet")
+@login_required("nasabah")
+def student_wallet():
+    db, student, transactions, bills, _ = _nasabah_context()
+    tab = request.args.get("tab", "saldo")
+    if tab not in ("saldo", "topup", "transaksi"):
+        tab = "saldo"
+    topups = [tx for tx in transactions if tx.get("type") in ("topup", "setor")]
+    return render_template("student/wallet.html", student=student, transactions=transactions[:5], topups=topups[:20], tab=tab)
+
+
+@app.route("/siswa/wallet/top_up", methods=["GET", "POST"])
+@login_required("nasabah")
+def student_top_up():
+    if request.method == "POST":
+        try:
+            amount = int(request.form.get("amount", "0"))
+        except ValueError:
+            amount = 0
+        if amount < 15000 or amount > 5000000:
+            flash("Nominal top up harus antara Rp 15.000 sampai Rp 5.000.000.", "error")
+            return redirect(url_for("student_top_up"))
+        with _DB_LOCK:
+            db, student, *_ = _nasabah_context()
+            student["balance"] += amount
+            transaction = _new_transaction(student["id"], "topup", amount, "Top up dompet", current_user()["display_name"])
+            db["transactions"].append(transaction)
+            save_db(db)
+        flash("Top up demo berhasil ditambahkan ke saldo.", "success")
+        return redirect(url_for("student_wallet", tab="saldo"))
+    _, student, *_ = _nasabah_context()
+    return render_template("student/top_up.html", student=student)
+
+
+@app.route("/siswa/daftar-tagihan")
+@login_required("nasabah")
+def student_bills():
+    db, student, _, bills, _ = _nasabah_context()
+    category = request.args.get("jenis", "non-bulanan")
+    if category not in ("non-bulanan", "bulanan"):
+        category = "non-bulanan"
+    visible_bills = [bill for bill in bills if bill["category"] == category]
+    cart_ids = session.get("bill_cart", [])
+    cart = [bill for bill in bills if bill["id"] in cart_ids and bill["paid_amount"] < bill["amount"]]
+    return render_template("student/bills.html", student=student, bills=visible_bills, category=category, cart=cart, cart_total=sum(b["amount"]-b["paid_amount"] for b in cart))
+
+
+@app.route("/siswa/cart/add/<bill_id>", methods=["POST"])
+@login_required("nasabah")
+def add_bill_to_cart(bill_id):
+    db, _, _, bills, _ = _nasabah_context()
+    bill = next((item for item in bills if item["id"] == bill_id and item["paid_amount"] < item["amount"]), None)
+    if not bill:
+        abort(404)
+    cart = session.get("bill_cart", [])
+    if bill_id not in cart:
+        cart.append(bill_id)
+    session["bill_cart"] = cart
+    return redirect(url_for("student_bills", jenis=bill["category"]))
+
+
+@app.route("/siswa/cart/remove/<bill_id>", methods=["POST"])
+@login_required("nasabah")
+def remove_bill_from_cart(bill_id):
+    session["bill_cart"] = [item for item in session.get("bill_cart", []) if item != bill_id]
+    return redirect(url_for("student_bills"))
+
+
+@app.route("/siswa/checkout", methods=["POST"])
+@login_required("nasabah")
+def checkout_bills():
+    with _DB_LOCK:
+        db, student, *_ = _nasabah_context()
+        cart_ids = session.get("bill_cart", [])
+        bills = [bill for bill in db.get("bills", []) if bill["student_id"] == student["id"] and bill["id"] in cart_ids]
+        total = sum(max(0, bill["amount"] - bill["paid_amount"]) for bill in bills)
+        if not bills or total <= 0:
+            flash("Pilih tagihan terlebih dahulu.", "error")
+            return redirect(url_for("student_bills"))
+        if student["balance"] < total:
+            flash("Saldo dompet tidak cukup untuk membayar tagihan pilihan.", "error")
+            return redirect(url_for("student_bills"))
+        student["balance"] -= total
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        db.setdefault("payments", [])
+        for bill in bills:
+            amount = max(0, bill["amount"] - bill["paid_amount"])
+            if amount == 0:
+                continue
+            bill["paid_amount"] += amount
+            transaction = _new_transaction(student["id"], "tagihan", amount, f"Pembayaran {bill['title']}", current_user()["display_name"])
+            transaction["created_at"] = now
+            transaction["bill_id"] = bill["id"]
+            db["transactions"].append(transaction)
+            db["payments"].append({"id": transaction["id"], "student_id": student["id"], "bill_id": bill["id"], "title": bill["title"], "amount": amount, "created_at": now, "status": "Berhasil"})
+        save_db(db)
+    session["bill_cart"] = []
+    flash("Pembayaran tagihan berhasil.", "success")
+    return redirect(url_for("student_payment_history"))
+
+
+@app.route("/siswa/riwayat-pembayaran")
+@login_required("nasabah")
+def student_payment_history():
+    db, student, *_ = _nasabah_context()
+    payments = sorted((item for item in db.get("payments", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True)
+    return render_template("student/payments.html", student=student, payments=payments)
+
+
+@app.route("/siswa/angsuran", methods=["GET", "POST"])
+@login_required("nasabah")
+def student_installments():
+    if request.method == "POST":
+        bill_id = request.form.get("bill_id", "")
+        try:
+            amount = int(request.form.get("amount", "0"))
+        except ValueError:
+            amount = 0
+        with _DB_LOCK:
+            db, student, *_ = _nasabah_context()
+            bill = next((item for item in db.get("bills", []) if item["id"] == bill_id and item["student_id"] == student["id"]), None)
+            remaining = bill["amount"] - bill["paid_amount"] if bill else 0
+            if not bill or not bill.get("installment_allowed") or amount < 1000 or amount > remaining:
+                flash("Nominal angsuran tidak valid.", "error")
+                return redirect(url_for("student_installments"))
+            if student["balance"] < amount:
+                flash("Saldo dompet tidak cukup.", "error")
+                return redirect(url_for("student_installments"))
+            student["balance"] -= amount
+            bill["paid_amount"] += amount
+            transaction = _new_transaction(student["id"], "angsuran", amount, f"Angsuran {bill['title']}", current_user()["display_name"])
+            transaction["bill_id"] = bill["id"]
+            db["transactions"].append(transaction)
+            db.setdefault("payments", []).append({"id": transaction["id"], "student_id": student["id"], "bill_id": bill["id"], "title": transaction["description"], "amount": amount, "created_at": transaction["created_at"], "status": "Berhasil"})
+            save_db(db)
+        flash("Angsuran berhasil dibayar.", "success")
+        return redirect(url_for("student_installments"))
+    db, student, _, bills, _ = _nasabah_context()
+    installments = [bill for bill in bills if bill.get("installment_allowed") and bill["paid_amount"] < bill["amount"]]
+    return render_template("student/installments.html", student=student, bills=installments)
+
+
+@app.route("/siswa/tabungan", methods=["GET", "POST"])
+@login_required("nasabah")
+def student_savings():
+    if request.method == "POST":
+        try:
+            amount = int(request.form.get("amount", "0"))
+        except ValueError:
+            amount = 0
+        action = request.form.get("action", "setor")
+        with _DB_LOCK:
+            db, student, *_ = _nasabah_context()
+            if amount < 1000 or action not in ("setor", "tarik") or (action == "tarik" and student.get("savings_balance", 0) < amount):
+                flash("Nominal transaksi tabungan tidak valid.", "error")
+                return redirect(url_for("student_savings"))
+            student["savings_balance"] = student.get("savings_balance", 0) + (amount if action == "setor" else -amount)
+            db.setdefault("savings_transactions", []).append({"id": "SAV-"+uuid.uuid4().hex[:8].upper(), "student_id": student["id"], "type": action, "amount": amount, "description": "Setor tabungan" if action == "setor" else "Tarik tabungan", "created_at": datetime.now().astimezone().isoformat(timespec="seconds")})
+            save_db(db)
+        flash("Transaksi tabungan berhasil.", "success")
+        return redirect(url_for("student_savings"))
+    db, student, *_ = _nasabah_context()
+    history = sorted((item for item in db.get("savings_transactions", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True)
+    return render_template("student/savings.html", student=student, history=history[:10])
+
+
+@app.route("/siswa/infaq", methods=["GET", "POST"])
+@login_required("nasabah")
+def student_infaq():
+    if request.method == "POST":
+        try:
+            amount = int(request.form.get("amount", "0"))
+        except ValueError:
+            amount = 0
+        with _DB_LOCK:
+            db, student, *_ = _nasabah_context()
+            if amount < 1000 or amount > student["balance"]:
+                flash("Nominal infaq tidak valid atau saldo tidak cukup.", "error")
+                return redirect(url_for("student_infaq"))
+            student["balance"] -= amount
+            transaction = _new_transaction(student["id"], "infaq", amount, request.form.get("note", "Infaq siswa")[:100], current_user()["display_name"])
+            db["transactions"].append(transaction)
+            db.setdefault("infaq_transactions", []).append(transaction)
+            save_db(db)
+        flash("Terima kasih, infaq berhasil dicatat.", "success")
+        return redirect(url_for("student_infaq"))
+    db, student, *_ = _nasabah_context()
+    history = sorted((item for item in db.get("infaq_transactions", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True)
+    return render_template("student/infaq.html", student=student, history=history[:10])
+
+
+@app.route("/siswa/pendidikan")
+@login_required("nasabah")
+def student_education():
+    _, student, *_ = _nasabah_context()
+    return render_template("student/education.html", student=student)
+
+
+@app.route("/siswa/profile", methods=["GET", "POST"])
+@login_required("nasabah")
+def student_profile():
+    if request.method == "POST":
+        with _DB_LOCK:
+            db, student, *_ = _nasabah_context()
+            student["email"] = request.form.get("email", student.get("email", ""))[:100]
+            student["phone"] = request.form.get("phone", student.get("phone", ""))[:30]
+            save_db(db)
+        flash("Profil berhasil diperbarui.", "success")
+        return redirect(url_for("student_profile"))
+    _, student, *_ = _nasabah_context()
+    return render_template("student/profile.html", student=student)
+
+
+@app.route("/siswa/notifications")
+@login_required("nasabah")
+def student_notifications():
+    db, student, *_ = _nasabah_context()
+    announcements = [item for item in db["announcements"] if item.get("published")]
+    return render_template("student/notifications.html", student=student, announcements=announcements)
 
 
 @app.route("/dompet/cek-saldo")
@@ -291,7 +509,7 @@ def create_transaction():
 
 
 @app.route("/api/user/transactions")
-@login_required("user")
+@login_required("nasabah")
 def user_transactions():
     db = load_db()
     student_id = current_user().get("student_id")

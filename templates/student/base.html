@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#078b3d">
+  <title>{% block title %}FyyApik Nasabah{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/fontawesome/css/all.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='student.css') }}?v=20261221-1">
+</head>
+<body class="{{ body_class|default('') }}">
+{% block topbar %}<header class="student-topbar"><a href="/siswa/home" class="back-link" aria-label="Kembali"><i class="fa-solid fa-arrow-left"></i></a><strong>{% block page_title %}FyyApik{% endblock %}</strong><span class="topbar-spacer"></span></header>{% endblock %}
+<main class="student-main {{ 'wide-main' if wide else '' }}">
+  {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="student-flash {{ category }}"><i class="fa-solid {{ 'fa-circle-check' if category == 'success' else 'fa-circle-exclamation' }}"></i>{{ message }}</div>{% endfor %}{% endwith %}
+  {% block content %}{% endblock %}
+</main>
+{% if not hide_bottom_nav %}<nav class="student-bottom-nav" aria-label="Navigasi nasabah"><a class="{{ 'active' if active == 'home' else '' }}" href="/siswa/home"><i class="fa-solid fa-house"></i><span>Home</span></a><a class="{{ 'active' if active == 'info' else '' }}" href="/siswa/notifications"><i class="fa-regular fa-circle-info"></i><span>Info</span></a><a class="topup-nav" href="/siswa/wallet/top_up" aria-label="Top up"><span><i class="fa-solid fa-qrcode"></i></span><small>Topup</small></a><a class="{{ 'active' if active == 'profile' else '' }}" href="/siswa/profile"><i class="fa-regular fa-user"></i><span>Profil</span></a><a class="{{ 'active' if active == 'settings' else '' }}" href="/siswa/profile"><i class="fa-solid fa-gear"></i><span>Setting</span></a></nav>{% endif %}
+</body>
+</html>
