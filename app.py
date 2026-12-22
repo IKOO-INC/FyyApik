@@ -14,18 +14,18 @@ import uuid
 from flask import Flask, abort, flash, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
 from flask_migrate import Migrate
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session, selectinload
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import BusinessUnit, BusinessUnitMembership, InventoryMovement, JournalEntry, LedgerAccount, Organization, OrganizationMembership, Product, PurchaseAttempt, SaleRefund, SalesItem, SalesTransaction, School, SettlementRequest, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
+from database import BusinessUnit, BusinessUnitMembership, InventoryMovement, JournalEntry, LedgerAccount, Organization, OrganizationApplication, OrganizationApplicationEvent, OrganizationMembership, PlatformRoleAssignment, Product, PurchaseAttempt, SaleRefund, SalesItem, SalesTransaction, School, SettlementRequest, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
 from bumm_service import (
     BUMMConflict, BUMMForbidden, BUMMInvalid, BUMMLedgerError, BUMMNotFound,
     add_business_unit_member, available_settlement_minor, create_business_unit,
     create_product, create_relational_student, get_wallet_limits, mark_settlement_paid, refund_sale, resolve_settlement,
     restock_product, submit_settlement, update_wallet_limits,
 )
-from rbac import TenantSelectionRequired, UnauthorizedTenant, accessible_school_ids, has_permission, resolve_active_school
+from rbac import TenantSelectionRequired, UnauthorizedTenant, accessible_school_ids, has_permission, initialize_rbac_catalog, resolve_active_school
 from mongo_store import MongoStateStore, MongoStoreError, MongoWriteConflict
 from pos_service import (
     POSConflict,
@@ -144,8 +144,8 @@ def prevent_private_page_caching(response):
     if request.path == "/develop/db-schema":
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
-    has_authenticated_session = bool(session.get("user_id") or session.get("relational_user_id") or session.get("bumm_client_id"))
-    is_logout = request.endpoint in {"logout", "bumm_logout"} or (request.endpoint == "relational_session_api" and request.method == "DELETE")
+    has_authenticated_session = bool(session.get("user_id") or session.get("relational_user_id") or session.get("bumm_client_id") or session.get("platform_user_id"))
+    is_logout = request.endpoint in {"logout", "bumm_logout", "platform_logout"} or (request.endpoint == "relational_session_api" and request.method == "DELETE")
     if (has_authenticated_session and not request.path.startswith("/static/")) or is_logout:
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers["Pragma"] = "no-cache"
@@ -322,6 +322,46 @@ def bumm_client_required(view):
     return wrapped
 
 
+def current_platform_user():
+    user_id = session.get("platform_user_id")
+    if not user_id:
+        return None
+    try:
+        with Session(db.engine, expire_on_commit=False) as sql_session:
+            user = sql_session.execute(select(User).where(
+                User.id == user_id,
+                User.status == "active",
+                User.session_version == session.get("platform_session_version"),
+            )).scalar_one_or_none()
+            assignment = sql_session.execute(select(PlatformRoleAssignment.id).where(
+                PlatformRoleAssignment.user_id == user_id,
+                PlatformRoleAssignment.role_key == "platform_super_admin",
+                PlatformRoleAssignment.status == "active",
+            )).first()
+    except SQLAlchemyError:
+        session.clear()
+        return None
+    if user is None or assignment is None:
+        session.clear()
+        return None
+    return {"id": user.id, "email": user.email, "display_name": user.full_name}
+
+
+def platform_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if current_platform_user() is None:
+            return redirect(url_for("platform_login", next=request.path))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def _platform_database_ready():
+    # Vercel's JSON/Mongo runtime is not the normalized tenant database. Refuse
+    # to accept onboarding records there until PostgreSQL is configured.
+    return not _is_vercel or bool(os.environ.get("DATABASE_URL", "").strip())
+
+
 @app.template_filter("rupiah")
 def rupiah(value):
     return f"Rp {int(value):,}".replace(",", ".")
@@ -329,7 +369,7 @@ def rupiah(value):
 
 @app.context_processor
 def inject_user():
-    return {"current_user": current_user(), "active": request.endpoint or "", "csrf_token": _csrf_token()}
+    return {"current_user": current_user(), "platform_user": current_platform_user(), "active": request.endpoint or "", "csrf_token": _csrf_token()}
 
 
 def _student(db, student_id):
@@ -604,6 +644,271 @@ def resolve_topup_request(request_id, action):
         topup_request["resolved_by"] = actor
         save_db(db)
     return redirect(url_for("admin_topup_requests"))
+
+
+@app.route("/yayasan/ajukan", methods=["GET", "POST"])
+def organization_apply():
+    error = None
+    submitted = request.args.get("submitted") == "1"
+    if request.method == "POST":
+        if not _platform_database_ready():
+            error = "Pendaftaran belum dapat disimpan karena database PostgreSQL belum dikonfigurasi. Data tidak disimpan."
+            return render_template("organization_apply.html", error=error, submitted=False, persistence_ready=False), 503
+        organization_name = request.form.get("organization_name", "").strip()
+        contact_name = request.form.get("contact_name", "").strip()
+        contact_email = request.form.get("contact_email", "").strip().lower()
+        contact_phone = request.form.get("contact_phone", "").strip()
+        message = request.form.get("message", "").strip()
+        if not organization_name or len(organization_name) > 180:
+            error = "Nama yayasan wajib diisi (maksimal 180 karakter)."
+        elif not contact_name or len(contact_name) > 180:
+            error = "Nama narahubung wajib diisi (maksimal 180 karakter)."
+        elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", contact_email) or len(contact_email) > 254:
+            error = "Alamat email narahubung tidak valid."
+        elif len(contact_phone) > 40 or len(message) > 2000:
+            error = "Nomor telepon atau keterangan terlalu panjang."
+        if error:
+            return render_template("organization_apply.html", error=error, submitted=False, persistence_ready=True), 400
+        try:
+            with Session(db.engine, expire_on_commit=False) as sql_session, sql_session.begin():
+                application = OrganizationApplication(
+                    organization_name=organization_name,
+                    contact_name=contact_name,
+                    contact_email=contact_email,
+                    contact_phone=contact_phone,
+                    message=message,
+                    status="submitted",
+                    training_status="not_started",
+                    data_received=False,
+                )
+                sql_session.add(application)
+                sql_session.flush()
+                sql_session.add(OrganizationApplicationEvent(
+                    application_id=application.id,
+                    action="application_submitted",
+                    to_status="submitted",
+                    to_training_status="not_started",
+                    to_data_received=False,
+                    note="Pengajuan kerja sama diterima.",
+                ))
+        except SQLAlchemyError:
+            error = "Pendaftaran belum bisa disimpan. Database belum siap atau sedang tidak tersedia; coba lagi nanti."
+            return render_template("organization_apply.html", error=error, submitted=False, persistence_ready=True), 503
+        return redirect(url_for("organization_apply", submitted=1))
+    return render_template("organization_apply.html", error=error, submitted=submitted, persistence_ready=_platform_database_ready())
+
+
+def _platform_unavailable_response():
+    return render_template(
+        "platform_login.html",
+        error="Database PostgreSQL tenant belum dikonfigurasi atau migrasinya belum dijalankan.",
+    ), 503
+
+
+@app.route("/platform/login", methods=["GET", "POST"])
+def platform_login():
+    if not _platform_database_ready():
+        return _platform_unavailable_response()
+    if current_platform_user():
+        return redirect(url_for("platform_applications"))
+    error = None
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        try:
+            with Session(db.engine, expire_on_commit=False) as sql_session:
+                user = sql_session.execute(select(User).where(User.email == email, User.status == "active")).scalar_one_or_none()
+                assignment = None if user is None else sql_session.execute(select(PlatformRoleAssignment).where(
+                    PlatformRoleAssignment.user_id == user.id,
+                    PlatformRoleAssignment.role_key == "platform_super_admin",
+                    PlatformRoleAssignment.status == "active",
+                )).scalar_one_or_none()
+                valid = user is not None and assignment is not None and check_password_hash(user.password_hash, password)
+                if valid:
+                    user_id, version = user.id, user.session_version
+            if valid:
+                session.clear()
+                session.permanent = True
+                session["platform_user_id"] = user_id
+                session["platform_session_version"] = version
+                return redirect(url_for("platform_applications"))
+            error = "Email atau kata sandi Super Admin FyyApik tidak sesuai."
+        except SQLAlchemyError:
+            return _platform_unavailable_response()
+    return render_template("platform_login.html", error=error)
+
+
+@app.route("/platform/logout", methods=["POST"])
+@platform_required
+def platform_logout():
+    user_id = session.get("platform_user_id")
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        user = sql_session.get(User, user_id)
+        if user is not None:
+            user.session_version += 1
+            sql_session.commit()
+    session.clear()
+    return redirect(url_for("platform_login"))
+
+
+@app.route("/platform/applications")
+@platform_required
+def platform_applications():
+    if not _platform_database_ready():
+        return _platform_unavailable_response()
+    status_filter = request.args.get("status", "all")
+    query = request.args.get("q", "").strip()
+    try:
+        with Session(db.engine, expire_on_commit=False) as sql_session:
+            statement = select(OrganizationApplication).options(selectinload(OrganizationApplication.events)).order_by(OrganizationApplication.created_at.desc())
+            if status_filter in {"submitted", "contacted", "training", "data_received", "approved", "rejected"}:
+                statement = statement.where(OrganizationApplication.status == status_filter)
+            if query:
+                term = f"%{query}%"
+                statement = statement.where(
+                    OrganizationApplication.organization_name.ilike(term)
+                    | OrganizationApplication.contact_name.ilike(term)
+                    | OrganizationApplication.contact_email.ilike(term)
+                )
+            applications = sql_session.execute(statement.limit(300)).scalars().all()
+            totals = dict(sql_session.execute(select(
+                OrganizationApplication.status, func.count(OrganizationApplication.id),
+            ).group_by(OrganizationApplication.status)).all())
+    except SQLAlchemyError:
+        return _platform_unavailable_response()
+    return render_template(
+        "platform_applications.html", applications=applications,
+        totals=totals, status_filter=status_filter, search_query=query,
+    )
+
+
+@app.route("/platform/applications/<application_id>/update", methods=["POST"])
+@platform_required
+def platform_update_application(application_id):
+    desired_status = request.form.get("status", "").strip()
+    desired_training = request.form.get("training_status", "").strip()
+    desired_data_received = request.form.get("data_received") == "true"
+    note = request.form.get("review_notes", "").strip()[:2000]
+    allowed_statuses = {"submitted", "contacted", "training", "data_received", "rejected"}
+    allowed_training = {"not_started", "scheduled", "completed"}
+    if desired_status not in allowed_statuses or desired_training not in allowed_training:
+        abort(400)
+    try:
+        with Session(db.engine, expire_on_commit=False) as sql_session, sql_session.begin():
+            application = sql_session.get(OrganizationApplication, application_id)
+            if application is None:
+                abort(404)
+            transition_map = {
+                "submitted": {"submitted", "contacted", "rejected"},
+                "contacted": {"contacted", "training", "rejected"},
+                "training": {"training", "data_received", "rejected"},
+                "data_received": {"data_received", "rejected"},
+                "rejected": {"rejected"},
+                "approved": {"approved"},
+            }
+            if desired_status not in transition_map.get(application.status, set()):
+                flash("Tahapan pengajuan tidak dapat dilompati atau dibuka kembali.", "error")
+                return redirect(url_for("platform_applications"))
+            if desired_status == "data_received" and (desired_training != "completed" or not desired_data_received):
+                flash("Tandai pelatihan selesai dan data awal diterima sebelum tahap verifikasi data.", "error")
+                return redirect(url_for("platform_applications"))
+            previous = application.status
+            previous_training = application.training_status
+            previous_data_received = application.data_received
+            application.status = desired_status
+            application.training_status = desired_training
+            application.data_received = desired_data_received
+            application.review_notes = note
+            application.reviewed_by_user_id = session["platform_user_id"]
+            application.reviewed_at = datetime.now(timezone.utc)
+            sql_session.add(OrganizationApplicationEvent(
+                application_id=application.id,
+                actor_user_id=session["platform_user_id"],
+                action="application_review_updated",
+                from_status=previous,
+                to_status=desired_status,
+                from_training_status=previous_training,
+                to_training_status=desired_training,
+                from_data_received=previous_data_received,
+                to_data_received=desired_data_received,
+                note=note,
+            ))
+    except SQLAlchemyError:
+        flash("Perubahan belum tersimpan. Periksa koneksi database lalu coba lagi.", "error")
+    else:
+        flash("Status onboarding diperbarui dan dicatat pada riwayat audit.", "success")
+    return redirect(url_for("platform_applications"))
+
+
+@app.route("/platform/applications/<application_id>/activate", methods=["POST"])
+@platform_required
+def platform_activate_organization(application_id):
+    owner_password = request.form.get("owner_password", "")
+    actor_id = session["platform_user_id"]
+    try:
+        with Session(db.engine, expire_on_commit=False) as sql_session, sql_session.begin():
+            application = sql_session.get(OrganizationApplication, application_id)
+            if application is None:
+                abort(404)
+            if application.status != "data_received" or not application.data_received or application.training_status != "completed":
+                flash("Aktivasi mensyaratkan pelatihan selesai dan data awal sudah diterima.", "error")
+                return redirect(url_for("platform_applications"))
+            existing_user = sql_session.execute(select(User.id).where(User.email == application.contact_email)).first()
+            if existing_user:
+                flash("Email narahubung sudah memiliki akun. Verifikasi identitas dan gunakan email khusus pemilik yayasan.", "error")
+                return redirect(url_for("platform_applications"))
+            if not 12 <= len(owner_password) <= 128:
+                flash("Kata sandi awal pemilik yayasan harus 12–128 karakter.", "error")
+                return redirect(url_for("platform_applications"))
+            organization_name = application.organization_name.strip()
+            slug_base = re.sub(r"[^a-z0-9]+", "-", organization_name.lower()).strip("-")[:65].strip("-") or "yayasan"
+            slug = slug_base
+            if sql_session.execute(select(Organization.id).where(Organization.slug == slug)).first():
+                slug = f"{slug_base}-{application.id[:8].lower()}"
+            organization = Organization(name=organization_name, slug=slug, status="active")
+            sql_session.add(organization)
+            sql_session.flush()
+            user = User(
+                email=application.contact_email,
+                full_name=application.contact_name,
+                password_hash=generate_password_hash(owner_password),
+                status="active",
+            )
+            sql_session.add(user)
+            sql_session.flush()
+            sql_session.add(OrganizationMembership(
+                organization_id=organization.id,
+                user_id=user.id,
+                role_key="foundation_owner",
+                status="active",
+            ))
+            application.status = "approved"
+            application.organization_id = organization.id
+            application.reviewed_by_user_id = actor_id
+            application.reviewed_at = datetime.now(timezone.utc)
+            sql_session.add(OrganizationApplicationEvent(
+                application_id=application.id,
+                actor_user_id=actor_id,
+                action="organization_activated",
+                from_status="data_received",
+                to_status="approved",
+                from_training_status=application.training_status,
+                to_training_status=application.training_status,
+                from_data_received=True,
+                to_data_received=True,
+                note=f"Organisasi {organization.slug} dibuat dan akun foundation_owner diaktifkan.",
+            ))
+    except ValueError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("platform_applications"))
+    except IntegrityError:
+        flash("Aktivasi bentrok dengan perubahan lain atau email sudah digunakan. Muat ulang dan tinjau kembali.", "error")
+        return redirect(url_for("platform_applications"))
+    except SQLAlchemyError:
+        flash("Aktivasi gagal. Tidak ada organisasi yang diaktifkan; periksa database lalu coba lagi.", "error")
+        return redirect(url_for("platform_applications"))
+    flash("Yayasan dan akun pemilik berhasil diaktifkan. Sampaikan kredensial awal melalui jalur aman.", "success")
+    return redirect(url_for("platform_applications"))
 
 
 def _nasabah_context():
@@ -2025,6 +2330,35 @@ def mongo_snapshot_command(write_snapshot, target_database, legacy_file):
         "destination_database": target_database,
     }, ensure_ascii=False, indent=2))
     click.echo("This is a verified snapshot only. Application traffic still uses the configured SQL/legacy store until a separate cutover is designed and validated.")
+
+
+@app.cli.command("create-platform-admin")
+def create_platform_admin_command():
+    """Create a separate FyyApik platform super administrator interactively."""
+    email = click.prompt("Super Admin email").strip().lower()
+    full_name = click.prompt("Nama lengkap").strip()
+    password = click.prompt("Kata sandi (min. 12 karakter)", hide_input=True, confirmation_prompt=True)
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 254:
+        raise click.ClickException("Alamat email tidak valid.")
+    if not full_name or len(full_name) > 180:
+        raise click.ClickException("Nama wajib diisi (maksimal 180 karakter).")
+    if not 12 <= len(password) <= 128:
+        raise click.ClickException("Kata sandi harus 12–128 karakter.")
+    try:
+        initialize_rbac_catalog()
+        with Session(db.engine, expire_on_commit=False) as sql_session, sql_session.begin():
+            exists = sql_session.execute(select(User.id).where(User.email == email)).first()
+            if exists:
+                raise click.ClickException("Email sudah terdaftar. Gunakan akun khusus platform atau tinjau identitas yang ada.")
+            user = User(email=email, full_name=full_name, password_hash=generate_password_hash(password), status="active")
+            sql_session.add(user)
+            sql_session.flush()
+            sql_session.add(PlatformRoleAssignment(user_id=user.id, role_key="platform_super_admin", status="active"))
+    except click.ClickException:
+        raise
+    except SQLAlchemyError:
+        raise click.ClickException("Akun tidak dibuat. Pastikan migrasi database sudah dijalankan dan email belum terdaftar.") from None
+    click.echo(f"Platform Super Admin {email} berhasil dibuat.")
 
 
 @app.cli.command("seed-rbac")

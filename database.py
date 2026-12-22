@@ -58,6 +58,59 @@ class Organization(TimestampMixin, db.Model):
     __table_args__ = (CheckConstraint("status IN ('active', 'suspended')", name="ck_organizations_status"),)
 
 
+class OrganizationApplication(TimestampMixin, db.Model):
+    """Public partnership intake, reviewed by the FyyApik platform team."""
+    __tablename__ = "organization_applications"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    organization_name = db.Column(db.String(180), nullable=False)
+    contact_name = db.Column(db.String(180), nullable=False)
+    contact_email = db.Column(db.String(254), nullable=False)
+    contact_phone = db.Column(db.String(40), nullable=False, default="")
+    message = db.Column(db.Text, nullable=False, default="")
+    status = db.Column(db.String(24), nullable=False, default="submitted")
+    training_status = db.Column(db.String(24), nullable=False, default="not_started")
+    data_received = db.Column(db.Boolean, nullable=False, default=False)
+    review_notes = db.Column(db.Text, nullable=False, default="")
+    organization_id = db.Column(db.String(36), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=True)
+    reviewed_by_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    reviewed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    organization = db.relationship("Organization")
+    reviewed_by = db.relationship("User", foreign_keys=[reviewed_by_user_id])
+    events = db.relationship("OrganizationApplicationEvent", back_populates="application", order_by="OrganizationApplicationEvent.created_at", lazy="select")
+
+    __table_args__ = (
+        CheckConstraint("status IN ('submitted', 'contacted', 'training', 'data_received', 'approved', 'rejected')", name="ck_organization_applications_status"),
+        CheckConstraint("training_status IN ('not_started', 'scheduled', 'completed')", name="ck_organization_applications_training_status"),
+        Index("ix_organization_applications_status_created", "status", "created_at"),
+        Index("ix_organization_applications_contact_email", "contact_email"),
+    )
+
+
+class OrganizationApplicationEvent(db.Model):
+    """Append-only review trail for platform onboarding actions."""
+    __tablename__ = "organization_application_events"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    application_id = db.Column(db.String(36), ForeignKey("organization_applications.id", ondelete="RESTRICT"), nullable=False)
+    actor_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    action = db.Column(db.String(40), nullable=False)
+    from_status = db.Column(db.String(24), nullable=True)
+    to_status = db.Column(db.String(24), nullable=True)
+    from_training_status = db.Column(db.String(24), nullable=True)
+    to_training_status = db.Column(db.String(24), nullable=True)
+    from_data_received = db.Column(db.Boolean, nullable=True)
+    to_data_received = db.Column(db.Boolean, nullable=True)
+    note = db.Column(db.Text, nullable=False, default="")
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+
+    application = db.relationship("OrganizationApplication", back_populates="events")
+    actor = db.relationship("User", foreign_keys=[actor_user_id])
+
+    __table_args__ = (Index("ix_organization_application_events_application", "application_id", "created_at"),)
+
+
 class School(TimestampMixin, db.Model):
     __tablename__ = "schools"
 
@@ -811,6 +864,16 @@ def _validate_sale_refund_invariants(session, _flush_context, _instances):
                 or wallet_tx.amount_minor != refund.amount_minor or wallet_tx.journal_entry_id != refund.journal_entry_id
                 or journal is None or journal.status != "posted"):
             raise ValueError("Refund audit must match a full posted sale, wallet credit, and posted journal")
+
+
+@event.listens_for(Session, "before_flush")
+def _protect_organization_application_audit(session, _flush_context, _instances):
+    for record in session.dirty:
+        if isinstance(record, OrganizationApplicationEvent) and inspect(record).persistent:
+            raise ValueError("Organization onboarding audit events are immutable")
+    for record in session.deleted:
+        if isinstance(record, OrganizationApplicationEvent):
+            raise ValueError("Organization onboarding audit events cannot be deleted")
 
 
 @event.listens_for(Session, "before_flush")

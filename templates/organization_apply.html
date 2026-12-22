@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% block title %}Ajukan Kerja Sama Yayasan · FyyApik{% endblock %}
+{% block breadcrumb %}Pendaftaran Yayasan{% endblock %}
+{% block content %}
+<div class="row justify-content-center py-3"><div class="col-12 col-lg-8 col-xl-7">
+  <div class="page-heading"><span class="page-kicker"><i class="fa-solid fa-building-circle-check"></i> KERJA SAMA FYYAPIK</span><h1>Ajukan pendaftaran yayasan</h1><p>Tim FyyApik akan menghubungi narahubung untuk membahas kebutuhan, pelatihan, dan persiapan data awal.</p></div>
+  {% if submitted %}<div class="alert alert-success"><strong>Pengajuan diterima.</strong> Tim FyyApik akan menghubungi narahubung yang didaftarkan. Pengajuan belum otomatis membuat akun yayasan.</div>{% endif %}
+  {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+  {% if not persistence_ready %}<div class="alert alert-warning">Penerimaan pendaftaran sementara dinonaktifkan karena penyimpanan PostgreSQL belum dikonfigurasi. Formulir tidak akan mengirim atau menyimpan data.</div>{% endif %}
+  <section class="surface-card"><div class="surface-header"><div><h2>Informasi pengajuan</h2><p>Semua kolom bertanda wajib harus diisi.</p></div></div>
+    <form method="post" action="{{ url_for('organization_apply') }}" class="transaction-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+      <fieldset {% if not persistence_ready or submitted %}disabled{% endif %}>
+        <label class="form-label" for="organizationName">Nama yayasan / lembaga</label><input class="form-control mb-3" id="organizationName" name="organization_name" maxlength="180" required>
+        <label class="form-label" for="contactName">Nama narahubung</label><input class="form-control mb-3" id="contactName" name="contact_name" maxlength="180" required>
+        <div class="row g-3"><div class="col-12 col-md-7"><label class="form-label" for="contactEmail">Email narahubung</label><input class="form-control" id="contactEmail" name="contact_email" type="email" maxlength="254" required></div><div class="col-12 col-md-5"><label class="form-label" for="contactPhone">Nomor telepon</label><input class="form-control" id="contactPhone" name="contact_phone" maxlength="40" autocomplete="tel"></div></div>
+        <label class="form-label mt-3" for="applicationMessage">Kebutuhan awal (opsional)</label><textarea class="form-control mb-3" id="applicationMessage" name="message" rows="4" maxlength="2000" placeholder="Contoh: jumlah sekolah, siswa, dan unit usaha yang akan dikelola"></textarea>
+        <button class="btn btn-primary" type="submit"><i class="fa-solid fa-paper-plane me-2"></i>Kirim pengajuan</button>
+      </fieldset>
+    </form>
+  </section>
+  <div class="small text-secondary mt-3">Pengajuan hanya membuka proses kerja sama. Akun yayasan baru dibuat oleh Super Admin setelah verifikasi, pelatihan, dan penerimaan data awal.</div>
+</div></div>
+{% endblock %}
