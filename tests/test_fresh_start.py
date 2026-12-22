@@ -77,7 +77,7 @@ class FreshStartMigrationTests(unittest.TestCase):
         try:
             with app.test_request_context("/"):
                 state = load_db()
-            self.assertEqual(state["schema_version"], 3)
+            self.assertEqual(state["schema_version"], 4)
             self.assertEqual(state["users"], [{"username": "old"}])
             self.assertEqual(state["students"], [{"id": "old"}])
             self.assertEqual(state["bumm_clients"], [])

@@ -1,7 +1,11 @@
+import base64
+import io
 import json
+import os
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import app as app_module
@@ -65,7 +69,7 @@ class PortalTests(unittest.TestCase):
         app_module.save_db(state)
 
         migrated = app_module.load_db()
-        self.assertEqual(migrated["schema_version"], 3)
+        self.assertEqual(migrated["schema_version"], 4)
         persisted = json.loads(app_module.DATA_FILE.read_text(encoding="utf-8"))
         self.assertEqual(persisted["students"], existing_students)
         self.assertEqual(migrated["users"], existing_users)
@@ -107,7 +111,7 @@ class PortalTests(unittest.TestCase):
         self.assertIn(b"0", dashboard.data)
         students_page = self.client.get("/admin/siswa")
         self.assertEqual(students_page.status_code, 200)
-        self.assertIn(b"0 akun dompet", students_page.data)
+        self.assertIn(b"0 akun siswa", students_page.data)
         state = app_module.load_db()
         self.assertEqual(state["users"], [])
         self.assertEqual(state["students"], [])
@@ -130,6 +134,124 @@ class PortalTests(unittest.TestCase):
         }, headers={"X-CSRF-Token": csrf})
         self.assertEqual(transaction.status_code, 201, transaction.data.decode())
         self.assertEqual(transaction.json["student"]["balance"], 25000)
+
+    def test_admin_can_issue_spp_record_installment_and_print_receipt(self):
+        self.login(role="admin", username="admin", password="admin123")
+        page = self.client.get("/admin/keuangan")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Tagihan & SPP", page.data)
+        student_id = app_module.load_db()["students"][0]["id"]
+        period = "2099-11"
+        initial = app_module.load_db()
+        initial_bill_count = len(initial.get("bills", []))
+        initial_payment_count = len(initial.get("payments", []))
+        issued = self.post_form("/admin/keuangan/tagihan", {
+            "student_id": student_id, "category": "bulanan", "title": "SPP Uji", "period": period,
+            "due_date": "2099-11-30", "amount": "300000", "discount_amount": "20000", "discount_reason": "Beasiswa", "fine_amount": "0", "installment_allowed": "on", "idempotency_key": "b" * 32,
+        })
+        self.assertEqual(issued.status_code, 302)
+        state = app_module.load_db()
+        self.assertEqual(len(state["bills"]), initial_bill_count + 1)
+        bill = next(row for row in state["bills"] if row.get("period") == period and row.get("student_id") == student_id)
+        self.assertEqual(bill["paid_amount"], 0)
+        self.assertEqual(bill["base_amount"], 300000)
+        self.assertEqual(bill["discount_amount"], 20000)
+        self.assertEqual(bill["amount"], 280000)
+        paid = self.post_form(f"/admin/keuangan/tagihan/{bill['id']}/pembayaran", {
+            "amount": "100000", "method": "transfer_bank", "external_reference": "BANK-TEST-001", "idempotency_key": "a" * 32,
+        })
+        self.assertEqual(paid.status_code, 302)
+        state = app_module.load_db()
+        bill = next(row for row in state["bills"] if row.get("id") == bill["id"])
+        self.assertEqual(bill["paid_amount"], 100000)
+        self.assertEqual(len(state["payments"]), initial_payment_count + 1)
+        payment = next(row for row in state["payments"] if row.get("external_reference") == "BANK-TEST-001")
+        receipt = self.client.get(f"/admin/keuangan/kuitansi/{payment['id']}")
+        self.assertEqual(receipt.status_code, 200)
+        self.assertIn(b"BANK-TEST-001", receipt.data)
+        retry = self.post_form(f"/admin/keuangan/tagihan/{bill['id']}/pembayaran", {
+            "amount": "100000", "method": "transfer_bank", "external_reference": "BANK-TEST-001", "idempotency_key": "a" * 32,
+        })
+        self.assertEqual(retry.status_code, 302)
+        self.assertEqual(len(app_module.load_db()["payments"]), initial_payment_count + 1)
+        duplicate_period = self.post_form("/admin/keuangan/tagihan", {
+            "student_id": student_id, "category": "bulanan", "title": "SPP Uji Duplikat", "period": period,
+            "due_date": "2099-11-30", "amount": "300000", "idempotency_key": "c" * 32,
+        })
+        self.assertEqual(duplicate_period.status_code, 302)
+        self.assertEqual(len(app_module.load_db()["bills"]), initial_bill_count + 1)
+
+    def test_admin_suite_pages_and_configuration_api(self):
+        self.login(role="admin", username="admin", password="admin123")
+        modules = ("overview", "configuration", "academic", "kbm", "attendance", "library", "wallet", "finance", "savings", "staff", "bumm", "gallery", "reports")
+        for module in modules:
+            with self.subTest(module=module):
+                response = self.client.get(f"/admin/fitur?module={module}")
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(b"Administrasi Sekolah", response.data)
+        response = self.client.post("/api/admin/fitur/configuration/save", json={
+            "institution_code": "SCHOOL-01", "institution_name": "Sekolah Uji",
+            "leader_name": "Pimpinan", "address": "Jalan Uji", "academic_year": "2026/2027",
+            "whatsapp_number": "", "logo_path": "",
+        }, headers={"X-CSRF-Token": self.csrf})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(app_module.load_db()["school_config"]["institution_name"], "Sekolah Uji")
+        upload = self.client.post("/admin/gallery/upload", data={
+            "_csrf_token": self.csrf,
+            "image": (io.BytesIO(b"not-an-image"), "fake.png"),
+        }, content_type="multipart/form-data")
+        self.assertEqual(upload.status_code, 400)
+
+    def test_cloudinary_upload_returns_validated_secure_url_and_is_persisted(self):
+        self.login(role="admin", username="admin", password="admin123")
+        content = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        cloudinary_url = "https://res.cloudinary.com/school-cloud/image/upload/v1/fyyapik/gallery/test.png"
+        with patch.dict(os.environ, {"CLOUDINARY_URL": "cloudinary://key:secret@school-cloud"}), patch.object(app_module, "upload_cloudinary_image", return_value=cloudinary_url) as upload_mock:
+            uploaded = self.client.post("/admin/gallery/upload", data={"image": (io.BytesIO(content), "slide.png")}, headers={"X-CSRF-Token": self.csrf}, content_type="multipart/form-data")
+            self.assertEqual(uploaded.status_code, 201, uploaded.get_json())
+            self.assertEqual(uploaded.get_json()["image_path"], cloudinary_url)
+            self.assertEqual(uploaded.get_json()["storage"], "cloudinary")
+            upload_mock.assert_called_once()
+            saved = self.client.post("/api/admin/fitur/gallery/create", json={"title": "Cloud Slide", "image_path": cloudinary_url, "album": "slider"}, headers={"X-CSRF-Token": self.csrf})
+            self.assertEqual(saved.status_code, 200, saved.get_json())
+            self.assertEqual(app_module.load_db()["gallery"][-1]["image_path"], cloudinary_url)
+            rejected = self.client.post("/api/admin/fitur/gallery/create", json={"title": "Arbitrary", "image_path": "https://example.invalid/image.png", "album": "galeri"}, headers={"X-CSRF-Token": self.csrf})
+            self.assertEqual(rejected.status_code, 400)
+
+    def test_vercel_upload_fails_closed_without_cloudinary(self):
+        self.login(role="admin", username="admin", password="admin123")
+        image = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        old_vercel = app_module._is_vercel
+        app_module._is_vercel = True
+        try:
+            with patch.dict(os.environ, {"CLOUDINARY_URL": ""}):
+                response = self.client.post("/admin/gallery/upload", data={"image": (io.BytesIO(image), "slide.png")}, headers={"X-CSRF-Token": self.csrf}, content_type="multipart/form-data")
+            self.assertEqual(response.status_code, 503)
+            self.assertIn(b"CLOUDINARY_URL", response.data)
+        finally:
+            app_module._is_vercel = old_vercel
+
+    def test_uploaded_gallery_image_is_public_only_when_published(self):
+        self.login(role="admin", username="admin", password="admin123")
+        old_instance_path = app_module.app.instance_path
+        app_module.app.instance_path = str(Path(self.temp_dir.name) / "instance")
+        try:
+            content = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            upload = self.client.post("/admin/gallery/upload", data={"image": (io.BytesIO(content), "slide.png")}, headers={"X-CSRF-Token": self.csrf}, content_type="multipart/form-data")
+            self.assertEqual(upload.status_code, 201, upload.get_json())
+            image_path = upload.get_json()["image_path"]
+            self.assertEqual(self.client.get(image_path).status_code, 404)
+            created = self.client.post("/api/admin/fitur/gallery/create", json={"title": "Slide Uji", "image_path": image_path, "album": "slider"}, headers={"X-CSRF-Token": self.csrf})
+            self.assertEqual(created.status_code, 200, created.get_json())
+            public_image = self.client.get(image_path)
+            self.assertEqual(public_image.status_code, 200)
+            self.assertEqual(public_image.data, content)
+            public_image.close()
+            archived = self.client.post("/api/admin/fitur/gallery/archive", json={"gallery_id": created.get_json()["record"]["id"]}, headers={"X-CSRF-Token": self.csrf})
+            self.assertEqual(archived.status_code, 200)
+            self.assertEqual(self.client.get(image_path).status_code, 404)
+        finally:
+            app_module.app.instance_path = old_instance_path
 
     def test_admin_uses_polished_light_theme_without_dark_mode_control(self):
         self.login(role="admin", username="admin", password="admin123")

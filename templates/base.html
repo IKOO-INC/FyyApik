@@ -46,7 +46,9 @@
         <a class="side-link {{ 'active' if active == 'admin_wallet_transaction_page' else '' }}" href="/admin/transaksi-dompet"><i class="fa-solid fa-money-bill-transfer"></i><span>Transaksi dompet</span></a>
         <a class="side-link {{ 'active' if active == 'admin_transactions' else '' }}" href="/admin/transaksi"><i class="fa-solid fa-arrow-right-arrow-left"></i><span>Riwayat transaksi</span></a>
         <a class="side-link {{ 'active' if active == 'admin_topup_requests' else '' }}" href="/admin/topup"><i class="fa-solid fa-circle-plus"></i><span>Verifikasi isi saldo</span></a>
+        <a class="side-link {{ 'active' if active == 'admin_finance' else '' }}" href="/admin/keuangan"><i class="fa-solid fa-file-invoice-dollar"></i><span>Tagihan & SPP</span></a>
         <a class="side-link {{ 'active' if active in ('bumm_admin_page', 'bumm_admin_create_client', 'bumm_admin_withdraw') else '' }}" href="/bumm/admin"><i class="fa-solid fa-store"></i><span>Bumm Admin</span></a>
+        <a class="side-link {{ 'active' if active == 'admin_feature_suite' else '' }}" href="{{ url_for('admin_feature_suite') }}"><i class="fa-solid fa-layer-group"></i><span>Administrasi sekolah</span></a>
       </section>
       {% elif current_user and current_user.role == 'nasabah' %}
       <section class="nav-section">

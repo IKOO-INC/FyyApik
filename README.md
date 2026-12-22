@@ -47,6 +47,8 @@ After login, `/siswa/dasboard` opens the student/nasabah dashboard. The dashboar
 - `/admin/transaksi`: separate transaction history page.
 - `/admin/topup`: manually verify or reject pending student top-up requests; approval posts one linked wallet transaction and cannot be applied twice.
 - `/dompet/cek-saldo`: admin-only student balance lookup.
+- `/admin/fitur`: expanded screenshot-driven school admin hub for configuration, academic setup/grades/promotions, KBM journals, manual attendance/shifts/activities, wallet mass transactions/limits/cash shifts, manual expenses/reconciliation, savings, staff/student account management, library, BUMM registry and gallery slider.
+- `/admin/keuangan`: admin invoice/SPP issue, discount/fine snapshots, installment/partial receipts and printable payment receipts.
 - `GET /api/students?q=...`, `GET /api/students/<student_id>` (admin session required), and `POST /api/admin/transactions` (admin session required).
 
 ## BUMM Client and Bumm Admin
@@ -72,10 +74,10 @@ Important: existing web routes and login still use the JSON demonstration store.
 
 ## Data reset and deployment notes
 
-`data/db.json` starts with an empty schema-version-3 state, including empty BUMM client and transaction lists. New installations therefore start without business records. Schema upgrades add missing fields but preserve existing records; MongoDB domain collections/documents and an existing `application_state` document are never cleared by application startup. Existing records are skipped rather than overwritten.
+`data/db.json` starts with an empty schema-version-4 state, including empty BUMM client and transaction lists plus default-empty administrative module collections. New installations therefore start without business records. Schema upgrades add missing fields but preserve existing records; MongoDB domain collections/documents and an existing `application_state` document are never cleared by application startup. Existing records are skipped rather than overwritten.
 
 The bootstrap administrator is hardcoded in `app.py` as `admin` / `FYY` and is not stored as a student/business data record. It can enter `/admin/login` and create students, who start with zero balance and receive their own username/password; admins can then add wallet transactions through `/admin/siswa`. No student account is present by default. The bootstrap password is intentionally weak and must not be used for a real/public school system.
 
 On Vercel, `MONGODB_URI` is required; PyMongo stores the application state in `MONGODB_DATABASE` (default `fyyapik`) under `application_state`. The first request adds any missing state fields without deleting existing business records. Request updates use optimistic revision checks and can return 409 during simultaneous edits. This single-document legacy adapter is a demo store, not a production financial ledger. The experimental SQLAlchemy APIs remain disabled on Vercel and are not the current portal persistence path; top-ups, bills, savings, and infaq remain simulations and must not process real funds.
 
-`/develop/db-migrate` and `/develop/db-seed` have been removed so the old demo records cannot be loaded again. `/develop/db-schema` remains a temporary CSRF-protected schema-only tool; its POST creates missing Mongo collections/indexes but inserts no documents. Remove that route after setup. `flask --app app mongo-snapshot` previews SQL tables; `--write` creates a separate non-destructive snapshot, not a runtime cutover. Keep `MONGODB_URI` as a Sensitive Vercel variable and never store it in Git.
+`/develop/db-migrate` and `/develop/db-seed` have been removed so the old demo records cannot be loaded again. `/develop/db-schema` remains a temporary CSRF-protected schema-only tool; its POST creates missing Mongo collections/indexes but inserts no documents. Remove that route after setup. `flask --app app mongo-snapshot` previews SQL tables; `--write` creates a separate non-destructive snapshot, not a runtime cutover. Keep `MONGODB_URI` and `CLOUDINARY_URL` as Sensitive Vercel variables and never store their values in Git. Cloudinary is used for persistent production logo/gallery uploads; when absent, uploads are disabled on Vercel instead of writing to ephemeral disk.

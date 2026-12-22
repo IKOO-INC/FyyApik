@@ -23,7 +23,7 @@ from werkzeug.security import generate_password_hash
 
 class BUMMApiTests(unittest.TestCase):
     def setUp(self):
-        self.previous_config = {key: app_module.app.config.get(key) for key in ("RELATIONAL_API_ENABLED", "POS_SIMULATOR_ENABLED", "SECRET_KEY")}
+        self.previous_config = {key: app_module.app.config.get(key) for key in ("RELATIONAL_API_ENABLED", "POS_SIMULATOR_ENABLED", "SECRET_KEY", "RFID_UID_HMAC_KEY")}
         self.temp_dir = tempfile.TemporaryDirectory()
         app_module.app.config.update(
             TESTING=True,
@@ -198,6 +198,43 @@ class BUMMApiTests(unittest.TestCase):
         login = student_client.post("/api/v1/session", json={"email":"siswa.rel@example.test", "password":"Secure-First-Login-2026", "school_id":self.school_id}, headers={"X-CSRF-Token":student_csrf})
         self.assertEqual(login.status_code, 200, login.get_json())
         self.assertEqual(student_client.get("/api/v1/wallet").status_code, 200)
+
+    def test_rfid_admin_enrollment_and_simulator_purchase_use_school_scoped_card_pin(self):
+        app_module.app.config["RFID_UID_HMAC_KEY"] = "test-only-key-that-is-long-enough-for-rfid"
+        admin_csrf = self.login(self.admin_client, self.admin_email, "admin-secret")
+        enrolled = self.post(self.admin_client, admin_csrf, "/api/v1/admin/rfid-cards", {
+            "student_id": self.student_id, "uid": "04:A1:B2:C3:D4:E5:F6", "pin": "123456", "label": "Kartu siswa",
+        })
+        self.assertEqual(enrolled.status_code, 201, enrolled.get_json())
+        self.assertNotIn("uid", enrolled.get_json()["card"])
+        duplicate = self.post(self.admin_client, admin_csrf, "/api/v1/admin/rfid-cards", {
+            "student_id": self.student_id, "uid": "04A1B2C3D4E5F6", "pin": "123456",
+        })
+        self.assertEqual(duplicate.status_code, 409)
+        product = self.post(self.admin_client, admin_csrf, f"/api/v1/bumm/units/{self.unit_id}/products", {
+            "sku": "RFID-ITEM", "name": "Buku RFID", "unit_price_minor": 5000, "stock_quantity": 2,
+        })
+        self.assertEqual(product.status_code, 201, product.get_json())
+        cashier_csrf = self.login(self.cashier_client, self.cashier_email, "cashier-secret")
+        purchase = self.post(self.cashier_client, cashier_csrf, "/api/v1/pos/purchases", {
+            "business_unit_id": self.unit_id, "rfid_uid": "04A1B2C3D4E5F6", "rfid_pin": "123456",
+            "student_id": "attacker-supplied-id", "items": [{"product_id": product.get_json()["id"], "quantity": 1}],
+        }, key="rfid-sale-1")
+        self.assertEqual(purchase.status_code, 200, purchase.get_json())
+        self.assertEqual(purchase.get_json()["payment_status"], "success")
+        with app_module.app.app_context():
+            from database import RFIDCard, SalesTransaction
+            sale = db.session.get(SalesTransaction, purchase.get_json()["sales_transaction_id"])
+            card = db.session.get(RFIDCard, enrolled.get_json()["card"]["id"])
+            self.assertEqual(sale.rfid_card_id, card.id)
+            self.assertEqual(card.last_used_at is not None, True)
+        blocked = self.post(self.admin_client, admin_csrf, f"/api/v1/admin/rfid-cards/{enrolled.get_json()['card']['id']}/status", {"action": "block"})
+        self.assertEqual(blocked.status_code, 200, blocked.get_json())
+        replay = self.post(self.cashier_client, cashier_csrf, "/api/v1/pos/purchases", {
+            "business_unit_id": self.unit_id, "rfid_uid": "04A1B2C3D4E5F6", "rfid_pin": "123456",
+            "items": [{"product_id": product.get_json()["id"], "quantity": 1}],
+        }, key="rfid-sale-2")
+        self.assertEqual(replay.status_code, 401)
 
     def test_wallet_limits_are_tenant_scoped_and_audited(self):
         csrf = self.login(self.admin_client, self.admin_email, "admin-secret")

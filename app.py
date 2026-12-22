@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 import click
+import csv
 import hmac
+import io
 import json
 import os
 import re
@@ -11,14 +13,16 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import threading
 import uuid
 
-from flask import Flask, abort, flash, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, has_request_context, jsonify, make_response, redirect, render_template, request, send_from_directory, session, url_for
 from flask_migrate import Migrate
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import BusinessUnit, BusinessUnitMembership, InventoryMovement, JournalEntry, LedgerAccount, Organization, OrganizationApplication, OrganizationApplicationEvent, OrganizationMembership, PlatformRoleAssignment, Product, PurchaseAttempt, SaleRefund, SalesItem, SalesTransaction, School, SettlementRequest, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
+from database import BusinessUnit, BusinessUnitMembership, InventoryMovement, JournalEntry, LedgerAccount, Organization, OrganizationApplication, OrganizationApplicationEvent, OrganizationMembership, PlatformRoleAssignment, Product, PurchaseAttempt, RFIDCard, RFIDCardEvent, SaleRefund, SalesItem, SalesTransaction, School, SettlementRequest, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
+from admin_suite import AdminFeatureError, apply_admin_operation
+from cloudinary_storage import CloudinaryStorageError, is_cloudinary_delivery_url, upload_image as upload_cloudinary_image
 from bumm_service import (
     BUMMConflict, BUMMForbidden, BUMMInvalid, BUMMLedgerError, BUMMNotFound,
     add_business_unit_member, available_settlement_minor, create_business_unit,
@@ -33,6 +37,10 @@ from pos_service import (
     POSInvalidRequest,
     POSNotFound,
     create_purchase,
+)
+from rfid_service import (
+    RFIDConflict, RFIDError, RFIDInvalid, RFIDLocked, RFIDNotFound,
+    authenticate_card, create_card, update_card_status,
 )
 from wallet_service import (
     Conflict as WalletConflict,
@@ -95,7 +103,7 @@ SEED_FILE = Path(__file__).parent / "data" / "db.json"
 BOOTSTRAP_ADMIN_ID = "bootstrap-admin"
 BOOTSTRAP_ADMIN_USERNAME = "admin"
 BOOTSTRAP_ADMIN_PASSWORD = "FYY"
-EMPTY_STATE_VERSION = 3
+EMPTY_STATE_VERSION = 4
 # This remains the local/fallback JSON path; Atlas is selected when MONGODB_URI is configured.
 # Relational wallet/ledger tables continue to use the independent SQL DATABASE_URL.
 DATA_FILE = Path(os.environ.get("FYYAPIK_DATA_FILE", "/tmp/fyyapik-db.json" if os.environ.get("VERCEL") else str(SEED_FILE)))
@@ -189,6 +197,29 @@ def _empty_application_state():
         "infaq_transactions": [],
         "bumm_clients": [],
         "bumm_transactions": [],
+        "school_config": {},
+        "academic_years": [],
+        "school_classes": [],
+        "subjects": [],
+        "schedules": [],
+        "lesson_records": [],
+        "library_books": [],
+        "library_loans": [],
+        "grades": [],
+        "attendance_records": [],
+        "attendance_shifts": [],
+        "activities": [],
+        "activity_sessions": [],
+        "staff": [],
+        "wallet_limit_audit": [],
+        "admin_audit_log": [],
+        "gallery": [],
+        "bumm_units": [],
+        "bumm_cashiers": [],
+        "cash_sessions": [],
+        "financial_accounts": [],
+        "financial_transactions": [],
+        "financial_reconciliations": [],
     }
 
 
@@ -394,6 +425,15 @@ def _new_transaction(student_id, transaction_type, amount, description, actor):
     }
 
 
+def _append_admin_audit(state, actor, action, entity_type, entity_id, details=None):
+    state.setdefault("admin_audit_log", []).append({
+        "id": "AUD-" + uuid.uuid4().hex[:12].upper(),
+        "actor": actor, "action": action, "entity_type": entity_type,
+        "entity_id": str(entity_id), "details": details or {},
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    })
+
+
 @app.route("/", methods=["GET", "POST"])
 def portal_home():
     if request.method == "GET" and request.path == "/":
@@ -404,7 +444,7 @@ def portal_home():
         db = load_db()
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        user = next((item for item in db["users"] if item["username"] == username and item["role"] == "nasabah"), None)
+        user = next((item for item in db["users"] if item["username"] == username and item["role"] == "nasabah" and item.get("active", True) is not False), None)
         if user and check_password_hash(user["password_hash"], password):
             session.clear()
             session.permanent = True
@@ -415,7 +455,9 @@ def portal_home():
                 return redirect(next_path)
             return redirect(url_for("student_dashboard"))
         flash("Username atau password siswa/nasabah tidak sesuai.", "error")
-    return render_template("entry_login.html", next_path=request.values.get("next", ""))
+    public_state = load_db()
+    public_gallery = [item for item in public_state.get("gallery", []) if item.get("status") == "active" and item.get("album") == "slider"]
+    return render_template("entry_login.html", next_path=request.values.get("next", ""), school_config=public_state.get("school_config", {}), gallery_slides=public_gallery)
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -500,7 +542,51 @@ def admin_students():
     state = load_db()
     store_label = "MongoDB Atlas" if app.config.get("MONGODB_URI") else ("JSON sementara Vercel (tidak persisten)" if _is_vercel else "penyimpanan JSON lokal")
     users_by_student = {item.get("student_id"): item for item in state.get("users", []) if item.get("role") == "nasabah"}
-    return render_template("admin_students.html", active="admin_students", students=state["students"], store_label=store_label, users_by_student=users_by_student)
+    search = request.args.get("q", "").strip().casefold()
+    class_name = request.args.get("class", "").strip()
+    status = request.args.get("status", "").strip()
+    academic_year = request.args.get("academic_year", "").strip()
+    students = [s for s in state.get("students", [])
+                if (not search or search in str(s.get("name", "")).casefold() or search in str(s.get("id", "")).casefold())
+                and (not class_name or s.get("class") == class_name)
+                and (not status or s.get("status", "Aktif") == status)
+                and (not academic_year or academic_year == state.get("school_config", {}).get("academic_year") or any(h.get("academic_year") == academic_year for h in s.get("class_history", [])))]
+    classes = sorted({str(s.get("class", "")).strip() for s in state.get("students", []) if str(s.get("class", "")).strip()})
+    years = sorted({y.get("label", "") for y in state.get("academic_years", []) if y.get("label")} | ({state.get("school_config", {}).get("academic_year")} if state.get("school_config", {}).get("academic_year") else set()), reverse=True)
+    return render_template("admin_students.html", active="admin_students", students=students, store_label=store_label,
+                           users_by_student=users_by_student, classes=classes, years=years, search=search,
+                           selected_class=class_name, selected_status=status, selected_year=academic_year)
+
+
+@app.route("/admin/siswa/export.csv")
+@login_required("admin")
+def admin_students_export():
+    state = load_db()
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["ID siswa", "Nama", "Kelas", "Status", "Saldo dompet"])
+    search = request.args.get("q", "").strip().casefold()
+    class_name = request.args.get("class", "").strip()
+    status = request.args.get("status", "").strip()
+    academic_year = request.args.get("academic_year", "").strip()
+    def safe_cell(value):
+        text = str(value or "")
+        return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) else text
+    for student in state.get("students", []):
+        if search and search not in str(student.get("name", "")).casefold() and search not in str(student.get("id", "")).casefold():
+            continue
+        if class_name and student.get("class") != class_name:
+            continue
+        if status and student.get("status", "Aktif") != status:
+            continue
+        if academic_year and academic_year != state.get("school_config", {}).get("academic_year") and not any(h.get("academic_year") == academic_year for h in student.get("class_history", [])):
+            continue
+        writer.writerow([safe_cell(student.get("id")), safe_cell(student.get("name")), safe_cell(student.get("class")), safe_cell(student.get("status", "Aktif")), int(student.get("balance", 0))])
+    response = make_response("\ufeff" + output.getvalue())
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    response.headers["Content-Disposition"] = "attachment; filename=daftar-siswa.csv"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.route("/admin/siswa/tambah")
@@ -607,6 +693,324 @@ def admin_topup_requests():
     return render_template("admin_topups.html", active="admin_topup_requests", topup_requests=requests)
 
 
+@app.route("/admin/keuangan", methods=["GET"])
+@login_required("admin")
+def admin_finance():
+    state = load_db()
+    students = sorted(state.get("students", []), key=lambda row: (row.get("class", "").lower(), row.get("name", "").lower()))
+    students_by_id = {row.get("id"): row for row in students}
+    bills = []
+    today = datetime.now().date().isoformat()
+    for bill in sorted(state.get("bills", []), key=lambda row: (row.get("due_date", "9999-12-31"), row.get("created_at", "")), reverse=False):
+        outstanding = max(0, int(bill.get("amount", 0)) - int(bill.get("paid_amount", 0)))
+        bill_status = "paid" if outstanding == 0 else "overdue" if bill.get("due_date") and bill["due_date"] < today else "partial" if bill.get("paid_amount", 0) else "unpaid"
+        student = students_by_id.get(bill.get("student_id"), {})
+        bills.append({**bill, "outstanding": outstanding, "finance_status": bill_status,
+                      "student_name": student.get("name", "Siswa tidak ditemukan"),
+                      "student_class": student.get("class", "-"), "payment_nonce": uuid.uuid4().hex})
+    payments = []
+    for payment in sorted(state.get("payments", []), key=lambda row: row.get("created_at", ""), reverse=True):
+        student = students_by_id.get(payment.get("student_id"), {})
+        payments.append({**payment, "student_name": student.get("name", "Siswa tidak ditemukan"),
+                         "student_class": student.get("class", "-")})
+    classes = sorted({row.get("class", "").strip() for row in students if row.get("class", "").strip()})
+    return render_template(
+        "admin_finance.html", active="admin_finance", students=students, classes=classes,
+        bills=bills, payments=payments, outstanding_total=sum(row["outstanding"] for row in bills),
+        collected_total=sum(int(row.get("amount", 0)) for row in state.get("payments", [])),
+        pending_topups=sum(1 for row in state.get("topup_requests", []) if row.get("status") == "Menunggu Verifikasi"),
+        bill_nonce=uuid.uuid4().hex,
+    )
+
+
+@app.route("/admin/keuangan/tagihan", methods=["POST"])
+@login_required("admin")
+def admin_create_bills():
+    target_class = request.form.get("target_class", "").strip()[:80]
+    student_id = request.form.get("student_id", "").strip()
+    category = request.form.get("category", "").strip()
+    title = request.form.get("title", "").strip()[:140]
+    period = request.form.get("period", "").strip()
+    due_date = request.form.get("due_date", "").strip()
+    idempotency_key = request.form.get("idempotency_key", "").strip()
+    try:
+        amount = int(request.form.get("amount", "0"))
+        discount_amount = int(request.form.get("discount_amount", "0") or 0)
+        fine_amount = int(request.form.get("fine_amount", "0") or 0)
+    except (TypeError, ValueError):
+        amount, discount_amount, fine_amount = 0, 0, 0
+    discount_reason = request.form.get("discount_reason", "").strip()[:120]
+    fine_reason = request.form.get("fine_reason", "").strip()[:120]
+    payable_amount = amount - discount_amount + fine_amount
+    installment_allowed = request.form.get("installment_allowed") == "on"
+    if category not in {"bulanan", "non-bulanan"} or not title or not re.fullmatch(r"[a-f0-9]{32}", idempotency_key) or amount < 1000 or amount > 100_000_000 or discount_amount < 0 or fine_amount < 0 or discount_amount > amount or payable_amount < 1000 or payable_amount > 100_000_000:
+        flash("Isi nominal tagihan, potongan dan denda dengan rentang yang valid; nilai akhir minimal Rp 1.000.", "error")
+        return redirect(url_for("admin_finance"))
+    if due_date:
+        try:
+            datetime.strptime(due_date, "%Y-%m-%d")
+        except ValueError:
+            flash("Tanggal jatuh tempo tidak valid.", "error")
+            return redirect(url_for("admin_finance"))
+    if category == "bulanan" and not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", period):
+        flash("Tagihan SPP bulanan wajib memiliki periode YYYY-MM.", "error")
+        return redirect(url_for("admin_finance"))
+    if category == "non-bulanan" and period and not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", period):
+        flash("Periode tagihan harus berformat YYYY-MM.", "error")
+        return redirect(url_for("admin_finance"))
+
+    with _DB_LOCK:
+        state = load_db()
+        if any(row.get("creation_idempotency_key") == idempotency_key for row in state.get("bills", [])):
+            flash("Tagihan dalam permintaan ini sudah diterbitkan; tidak ada duplikat baru.", "success")
+            return redirect(url_for("admin_finance"))
+        if target_class:
+            recipients = [row for row in state.get("students", []) if row.get("class", "").strip().lower() == target_class.lower()]
+        else:
+            target = _student(state, student_id)
+            recipients = [target] if target else []
+        if not recipients:
+            flash("Pilih siswa aktif atau kelas yang memiliki siswa.", "error")
+            return redirect(url_for("admin_finance"))
+        duplicates = []
+        created = 0
+        for student in recipients:
+            if category == "bulanan" and any(
+                row.get("student_id") == student["id"] and row.get("category") == "bulanan" and row.get("period") == period
+                for row in state.get("bills", [])
+            ):
+                duplicates.append(student.get("name", student["id"]))
+                continue
+            bill = {
+                "id": "BILL-" + uuid.uuid4().hex[:12].upper(),
+                "creation_idempotency_key": idempotency_key,
+                "student_id": student["id"],
+                "category": category,
+                "title": title,
+                "amount": payable_amount,
+                "base_amount": amount,
+                "discount_amount": discount_amount,
+                "discount_reason": discount_reason,
+                "fine_amount": fine_amount,
+                "fine_reason": fine_reason,
+                "paid_amount": 0,
+                "school_year": period[:4] if period else str(datetime.now().year),
+                "period": period,
+                "due_date": due_date,
+                "installment_allowed": installment_allowed,
+                "status": "issued",
+                "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "created_by": current_user()["id"],
+            }
+            state.setdefault("bills", []).append(bill)
+            created += 1
+        if not created:
+            flash(f"Tagihan tidak dibuat: SPP periode {period} sudah pernah diterbitkan untuk siswa yang dipilih.", "error")
+            return redirect(url_for("admin_finance"))
+        _append_admin_audit(state, current_user()["display_name"], "fee.bills.issued", "fee_bill", idempotency_key, {"count": created, "category": category, "period": period, "base_amount": amount, "payable_amount": payable_amount})
+        try:
+            save_db(state)
+        except OSError:
+            return "Penyimpanan keuangan tidak tersedia; tagihan belum tersimpan.", 503
+    message = f"{created} tagihan berhasil diterbitkan."
+    if duplicates:
+        message += f" {len(duplicates)} siswa dilewati karena SPP periode tersebut sudah ada."
+    flash(message, "success")
+    return redirect(url_for("admin_finance"))
+
+
+@app.route("/admin/keuangan/tagihan/<bill_id>/pembayaran", methods=["POST"])
+@login_required("admin")
+def admin_record_fee_payment(bill_id):
+    try:
+        amount = int(request.form.get("amount", "0"))
+    except (TypeError, ValueError):
+        amount = 0
+    method = request.form.get("method", "").strip()
+    external_reference = request.form.get("external_reference", "").strip()[:120]
+    idempotency_key = request.form.get("idempotency_key", "").strip()
+    allowed_methods = {"tunai", "transfer_bank", "lainnya"}
+    if method not in allowed_methods or amount < 1 or not re.fullmatch(r"[a-f0-9]{32}", idempotency_key):
+        flash("Metode, nominal, atau kunci idempotensi pembayaran tidak valid.", "error")
+        return redirect(url_for("admin_finance"))
+    if method != "tunai" and not external_reference:
+        flash("Referensi bukti transaksi wajib dicatat untuk pembayaran non-tunai.", "error")
+        return redirect(url_for("admin_finance"))
+    with _DB_LOCK:
+        state = load_db()
+        prior_payment = next((row for row in state.get("payments", []) if row.get("idempotency_key") == idempotency_key), None)
+        if prior_payment:
+            same_request = prior_payment.get("bill_id") == bill_id and int(prior_payment.get("amount", 0)) == amount and prior_payment.get("method") == method and prior_payment.get("external_reference", "") == external_reference
+            if same_request:
+                flash("Pembayaran dengan kunci ini sudah tercatat; tidak ada debit ganda.", "success")
+                return redirect(url_for("admin_finance"))
+            return "Kunci pembayaran sudah digunakan untuk transaksi berbeda.", 409
+        bill = next((row for row in state.get("bills", []) if row.get("id") == bill_id), None)
+        if bill is None:
+            abort(404)
+        outstanding = max(0, int(bill.get("amount", 0)) - int(bill.get("paid_amount", 0)))
+        if amount > outstanding:
+            flash("Pembayaran melebihi sisa tagihan.", "error")
+            return redirect(url_for("admin_finance"))
+        if external_reference and any(
+            row.get("external_reference", "").strip().casefold() == external_reference.casefold()
+            for row in state.get("payments", []) if row.get("external_reference")
+        ):
+            flash("Referensi bukti pembayaran tersebut sudah pernah digunakan.", "error")
+            return redirect(url_for("admin_finance"))
+        student = _student(state, bill.get("student_id"))
+        if student is None:
+            flash("Data siswa untuk tagihan ini tidak ditemukan.", "error")
+            return redirect(url_for("admin_finance"))
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        payment = {
+            "id": "PAY-" + uuid.uuid4().hex[:12].upper(),
+            "idempotency_key": idempotency_key,
+            "external_reference": external_reference,
+            "student_id": student["id"],
+            "bill_id": bill["id"],
+            "title": bill["title"],
+            "amount": amount,
+            "method": method,
+            "received_by": current_user()["id"],
+            "created_at": now,
+            "status": "Berhasil",
+        }
+        bill["paid_amount"] = int(bill.get("paid_amount", 0)) + amount
+        state.setdefault("payments", []).append(payment)
+        _append_admin_audit(state, current_user()["display_name"], "fee.payment.recorded", "fee_payment", payment["id"], {"bill_id": bill["id"], "amount": amount, "method": method, "external_reference": external_reference})
+        try:
+            save_db(state)
+        except OSError:
+            return "Pembayaran belum dicatat karena penyimpanan keuangan tidak tersedia.", 503
+    flash("Pembayaran berhasil dicatat.", "success")
+    return redirect(url_for("admin_finance"))
+
+
+@app.route("/admin/keuangan/kuitansi/<payment_id>")
+@login_required("admin")
+def admin_fee_receipt(payment_id):
+    state = load_db()
+    payment = next((row for row in state.get("payments", []) if row.get("id") == payment_id), None)
+    if payment is None:
+        abort(404)
+    student = _student(state, payment.get("student_id"))
+    bill = next((row for row in state.get("bills", []) if row.get("id") == payment.get("bill_id")), {})
+    return render_template("admin_fee_receipt.html", payment=payment, student=student or {}, bill=bill)
+
+
+@app.route("/admin/fitur")
+@login_required("admin")
+def admin_feature_suite():
+    state = load_db()
+    safe_students = [{**{key: row.get(key) for key in ("id", "name", "class", "status")}, "balance": int(row.get("balance", 0) or 0), "savings_balance": int(row.get("savings_balance", 0) or 0), "daily_limit": int(row.get("daily_limit", 0) or 0), "weekly_limit": int(row.get("weekly_limit", 0) or 0), "per_transaction_limit": int(row.get("per_transaction_limit", 0) or 0)} for row in state.get("students", [])]
+    safe_users = [{key: row.get(key) for key in ("id", "username", "display_name", "role", "student_id", "active")} for row in state.get("users", [])]
+    return render_template(
+        "admin_suite.html", active="admin_feature_suite",
+        module=request.args.get("module", "overview"),
+        school_config=state.get("school_config", {}), students=safe_students,
+        users=safe_users, staff=state.get("staff", []),
+        academic_years=state.get("academic_years", []), classes=state.get("school_classes", []),
+        subjects=state.get("subjects", []), schedules=state.get("schedules", []), lesson_records=sorted(state.get("lesson_records", []), key=lambda x: x.get("date", ""), reverse=True),
+        library_books=state.get("library_books", []), library_loans=sorted(state.get("library_loans", []), key=lambda x: x.get("borrowed_at", ""), reverse=True), grades=state.get("grades", []), bills=state.get("bills", []),
+        attendance_records=sorted(state.get("attendance_records", []), key=lambda x: x.get("created_at", ""), reverse=True),
+        attendance_shifts=state.get("attendance_shifts", []), activities=state.get("activities", []),
+        activity_sessions=state.get("activity_sessions", []),
+        wallet_transactions=[_transaction_view(state, tx) for tx in sorted(state.get("transactions", []), key=lambda x: x.get("created_at", ""), reverse=True)[:100]],
+        wallet_limit_audit=sorted(state.get("wallet_limit_audit", []), key=lambda x: x.get("created_at", ""), reverse=True)[:100],
+        savings_transactions=sorted(state.get("savings_transactions", []), key=lambda x: x.get("created_at", ""), reverse=True)[:100],
+        gallery=state.get("gallery", []), bumm_units=state.get("bumm_units", []), bumm_cashiers=state.get("bumm_cashiers", []),
+        cash_sessions=sorted(state.get("cash_sessions", []), key=lambda x: x.get("opened_at", ""), reverse=True)[:50],
+        financial_accounts=state.get("financial_accounts", []),
+        financial_transactions=sorted(state.get("financial_transactions", []), key=lambda x: x.get("created_at", ""), reverse=True)[:100],
+        financial_reconciliations=sorted(state.get("financial_reconciliations", []), key=lambda x: x.get("created_at", ""), reverse=True)[:100],
+        audit_log=sorted(state.get("admin_audit_log", []), key=lambda x: x.get("created_at", ""), reverse=True)[:100],
+        cloudinary_configured=bool(os.environ.get("CLOUDINARY_URL", "").strip()),
+        image_upload_available=bool(os.environ.get("CLOUDINARY_URL", "").strip()) or not _is_vercel,
+    )
+
+
+@app.route("/api/admin/fitur/<module>/<action>", methods=["POST"])
+@login_required("admin")
+def admin_feature_action(module, action):
+    payload = request.get_json(silent=True) or {}
+    try:
+        with _DB_LOCK:
+            state = load_db()
+            result = apply_admin_operation(state, actor=current_user().get("display_name", "Admin"), module=module, action=action, payload=payload)
+            save_db(state)
+    except AdminFeatureError as exc:
+        return jsonify(error=str(exc)), exc.status
+    except OSError:
+        return jsonify(error="Penyimpanan tidak tersedia; perubahan belum disimpan."), 503
+    return jsonify(ok=True, **result), 200
+
+
+@app.route("/admin/gallery/upload", methods=["POST"])
+@login_required("admin")
+def admin_gallery_upload():
+    upload = request.files.get("image")
+    if not upload or not upload.filename:
+        return jsonify(error="Pilih gambar untuk diunggah"), 400
+    content = upload.stream.read(5 * 1024 * 1024 + 1)
+    if len(content) > 5 * 1024 * 1024:
+        return jsonify(error="Ukuran file maksimal 5 MB"), 413
+    signatures = {
+        "jpg": content.startswith(b"\xff\xd8\xff"),
+        "png": content.startswith(b"\x89PNG\r\n\x1a\n"),
+        "gif": content.startswith((b"GIF87a", b"GIF89a")),
+        "webp": len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP",
+    }
+    extension = next((ext for ext, valid in signatures.items() if valid), None)
+    if not extension:
+        return jsonify(error="Format gambar harus JPEG, PNG, GIF, atau WebP yang valid"), 400
+    asset_id = uuid.uuid4().hex
+    if os.environ.get("CLOUDINARY_URL", "").strip():
+        try:
+            image_path = upload_cloudinary_image(content, extension, public_id=asset_id)
+        except CloudinaryStorageError as exc:
+            return jsonify(error=str(exc)), 503
+        return jsonify(ok=True, image_path=image_path, storage="cloudinary"), 201
+    if _is_vercel:
+        return jsonify(error="Unggah gambar production memerlukan environment CLOUDINARY_URL."), 503
+    filename = asset_id + "." + extension
+    upload_dir = Path(app.instance_path) / "uploads" / "admin-gallery"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    target = upload_dir / filename
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary.write_bytes(content)
+    temporary.replace(target)
+    return jsonify(ok=True, image_path=url_for("public_gallery_image", filename=filename), storage="local-dev"), 201
+
+
+@app.route("/gallery/image/<filename>")
+def public_gallery_image(filename):
+    if not re.fullmatch(r"[a-f0-9]{32}\.(?:jpg|png|gif|webp)", filename):
+        abort(404)
+    image_path = f"/gallery/image/{filename}"
+    state = load_db()
+    referenced = state.get("school_config", {}).get("logo_path") == image_path or any(
+        row.get("status") == "active" and row.get("image_path") == image_path for row in state.get("gallery", [])
+    )
+    if not referenced:
+        abort(404)
+    response = send_from_directory(Path(app.instance_path) / "uploads" / "admin-gallery", filename, conditional=True)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return response
+
+
+@app.route("/admin/gallery/image/<filename>")
+@login_required("admin")
+def admin_gallery_image(filename):
+    if not re.fullmatch(r"[a-f0-9]{32}\.(?:jpg|png|gif|webp)", filename):
+        abort(404)
+    response = send_from_directory(Path(app.instance_path) / "uploads" / "admin-gallery", filename, conditional=True)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, max-age=300"
+    return response
+
+
 @app.route("/admin/topup/<request_id>/<action>", methods=["POST"])
 @login_required("admin")
 def resolve_topup_request(request_id, action):
@@ -642,6 +1046,7 @@ def resolve_topup_request(request_id, action):
             flash("Permintaan isi saldo ditolak; saldo tidak berubah.", "success")
         topup_request["resolved_at"] = now
         topup_request["resolved_by"] = actor
+        _append_admin_audit(db, actor, f"wallet.topup.{action}", "topup_request", request_id, {"student_id": student["id"], "amount": int(topup_request.get("amount", 0))})
         save_db(db)
     return redirect(url_for("admin_topup_requests"))
 
@@ -1174,8 +1579,9 @@ def student_infaq():
 @app.route("/siswa/pendidikan")
 @login_required("nasabah")
 def student_education():
-    _, student, *_ = _nasabah_context()
-    return _render_nasabah_page("education")
+    state, student, *_ = _nasabah_context()
+    grades = sorted((row for row in state.get("grades", []) if row.get("student_id") == student["id"] and row.get("status") == "published"), key=lambda row: (row.get("term", ""), row.get("subject", "")))
+    return _render_nasabah_page("education", grades=grades)
 
 
 @app.route("/siswa/profile", methods=["GET", "POST"])
@@ -1263,6 +1669,7 @@ def create_transaction():
             "status": "Berhasil",
         }
         db["transactions"].append(transaction)
+        _append_admin_audit(db, current_user()["display_name"], "wallet.cash_transaction", "wallet_transaction", transaction["id"], {"student_id": student_id, "kind": transaction_type, "amount": amount})
         try:
             save_db(db)
         except OSError:
@@ -1910,6 +2317,74 @@ def relational_admin_students_api():
                    login_email=account.email), 201
 
 
+def _rfid_uid_hmac_key():
+    key = app.config.get("RFID_UID_HMAC_KEY") or os.environ.get("RFID_UID_HMAC_KEY", "")
+    return key if isinstance(key, str) and len(key) >= 32 else ""
+
+
+@app.route("/api/v1/admin/rfid-cards", methods=["GET", "POST"])
+def relational_admin_rfid_cards_api():
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    if not has_permission(user.id, school_id, "students.manage"):
+        return _relational_api_error("Permission denied", 403)
+    if request.method == "POST":
+        key = _rfid_uid_hmac_key()
+        if not key:
+            return _relational_api_error("RFID UID HMAC key is not configured; card enrollment is disabled", 503)
+        payload = request.get_json(silent=True) or {}
+        try:
+            card = create_card(
+                school_id=school_id, student_id=payload.get("student_id"),
+                uid=payload.get("uid"), pin=payload.get("pin"),
+                actor_user_id=user.id, secret=key, label=payload.get("label", ""),
+            )
+        except RFIDNotFound as exc:
+            return _relational_api_error(str(exc), 404)
+        except RFIDConflict as exc:
+            return _relational_api_error(str(exc), 409)
+        except RFIDInvalid as exc:
+            return _relational_api_error(str(exc), 400)
+        except RFIDError as exc:
+            return _relational_api_error(str(exc), 500)
+        return jsonify(ok=True, card={"id": card.id, "student_id": card.student_id,
+                                      "label": card.label, "status": card.status,
+                                      "created_at": card.created_at.isoformat() if card.created_at else None}), 201
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        rows = sql_session.execute(select(RFIDCard, Student).join(
+            Student, (Student.school_id == RFIDCard.school_id) & (Student.id == RFIDCard.student_id),
+        ).where(RFIDCard.school_id == school_id).order_by(RFIDCard.created_at.desc()).limit(200)).all()
+    return jsonify(cards=[{"id": card.id, "student_id": student.id,
+                           "student_number": student.student_number, "student_name": student.full_name,
+                           "label": card.label, "status": card.status,
+                           "last_used_at": card.last_used_at.isoformat() if card.last_used_at else None,
+                           "created_at": card.created_at.isoformat() if card.created_at else None}
+                          for card, student in rows])
+
+
+@app.route("/api/v1/admin/rfid-cards/<card_id>/status", methods=["POST"])
+def relational_admin_rfid_card_status_api(card_id):
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    if not has_permission(user.id, school_id, "students.manage"):
+        return _relational_api_error("Permission denied", 403)
+    payload = request.get_json(silent=True) or {}
+    try:
+        status = update_card_status(
+            school_id=school_id, card_id=card_id, actor_user_id=user.id,
+            action=payload.get("action"), note=payload.get("note", ""),
+        )
+    except RFIDNotFound as exc:
+        return _relational_api_error(str(exc), 404)
+    except RFIDConflict as exc:
+        return _relational_api_error(str(exc), 409)
+    except RFIDInvalid as exc:
+        return _relational_api_error(str(exc), 400)
+    return jsonify(ok=True, status=status)
+
+
 @app.route("/api/v1/bumm/units", methods=["POST"])
 def bumm_create_unit_api():
     user, school_id, error = _relational_identity()
@@ -2161,6 +2636,26 @@ def relational_pos_purchase_api():
     payload = request.get_json(silent=True) or {}
     business_unit_id = payload.get("business_unit_id")
     student_id = payload.get("student_id")
+    supplied_uid = payload.get("rfid_uid")
+    supplied_pin = payload.get("rfid_pin")
+    rfid_card_id = None
+    if supplied_uid is not None or supplied_pin is not None:
+        key = _rfid_uid_hmac_key()
+        if not key:
+            return _relational_api_error("RFID UID HMAC key is not configured; RFID payments are disabled", 503)
+        if supplied_uid is None or supplied_pin is None:
+            return _relational_api_error("RFID card UID and PIN are both required", 400)
+        try:
+            rfid_card_id, student_id = authenticate_card(
+                school_id=school_id, uid=supplied_uid, pin=supplied_pin,
+                actor_user_id=user.id, secret=key,
+            )
+        except RFIDLocked as exc:
+            return _relational_api_error(str(exc), 429)
+        except RFIDInvalid as exc:
+            return _relational_api_error(str(exc), 401)
+        except RFIDError as exc:
+            return _relational_api_error(str(exc), 500)
     if not isinstance(business_unit_id, str) or not isinstance(student_id, str):
         return _relational_api_error("Business unit and student identifiers are required", 400)
     try:
@@ -2172,7 +2667,8 @@ def relational_pos_purchase_api():
             idempotency_key=request.headers.get("Idempotency-Key", ""),
             amount_minor=payload.get("amount_minor"),
             items=payload.get("items"),
-            device_reference="simulator",
+            device_reference="simulator-rfid" if rfid_card_id else "simulator",
+            rfid_card_id=rfid_card_id,
         )
     except POSInvalidRequest as exc:
         return _relational_api_error(str(exc), 400)

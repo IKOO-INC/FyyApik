@@ -33,6 +33,7 @@ from database import (
     User,
     Wallet,
     WalletTransaction,
+    RFIDCard,
     db,
     integer_units,
     utcnow,
@@ -120,6 +121,7 @@ def create_purchase(
     amount_minor=None,
     items=None,
     device_reference: str | None = None,
+    rfid_card_id: str | None = None,
 ) -> PurchaseAttempt:
     """Authorize one purchase and atomically post its financial/inventory effects.
 
@@ -163,6 +165,7 @@ def create_purchase(
                 "mode": unit.pos_mode,
                 "student_id": student_id,
                 "cashier_user_id": cashier_user_id,
+                "rfid_card_id": rfid_card_id,
                 "amount_minor": amount if unit.pos_mode == "canteen" else None,
                 "items": sorted(normalized_items) if unit.pos_mode == "retail" else None,
             }
@@ -186,6 +189,15 @@ def create_purchase(
             )).scalar_one_or_none()
             if student is None:
                 raise POSNotFound("Active student not found in this institution")
+            if rfid_card_id is not None:
+                card = sql.execute(select(RFIDCard).where(
+                    RFIDCard.school_id == school_id,
+                    RFIDCard.id == rfid_card_id,
+                    RFIDCard.student_id == student_id,
+                    RFIDCard.status == "active",
+                ).with_for_update()).scalar_one_or_none()
+                if card is None:
+                    raise POSForbidden("RFID credential is no longer active for this student")
             wallet = sql.execute(select(Wallet).where(
                 Wallet.school_id == school_id,
                 Wallet.student_id == student_id,
@@ -268,6 +280,7 @@ def create_purchase(
                 daily_remaining_minor=daily_remaining,
                 weekly_remaining_minor=weekly_remaining,
                 cashier_user_id=cashier_user_id,
+                rfid_card_id=rfid_card_id,
                 device_reference=device_reference,
             )
             if reason:
@@ -320,6 +333,7 @@ def create_purchase(
                 pos_mode=unit.pos_mode,
                 amount_minor=amount,
                 cashier_user_id=cashier_user_id,
+                rfid_card_id=rfid_card_id,
                 status="posted",
             )
             sql.add(sale)

@@ -286,6 +286,50 @@ class Student(TimestampMixin, db.Model):
     )
 
 
+class RFIDCard(TimestampMixin, db.Model):
+    """School-scoped card credential; only a keyed digest of the card UID is stored."""
+    __tablename__ = "rfid_cards"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    student_id = db.Column(db.String(36), nullable=False)
+    uid_digest = db.Column(db.String(64), nullable=False)
+    pin_hash = db.Column(db.String(255), nullable=False)
+    label = db.Column(db.String(100), nullable=False, default="")
+    status = db.Column(db.String(20), nullable=False, default="active")
+    failed_pin_attempts = db.Column(db.Integer, nullable=False, default=0)
+    locked_until = db.Column(db.DateTime(timezone=True), nullable=True)
+    issued_by_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    last_used_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "student_id"], ["students.school_id", "students.id"], ondelete="RESTRICT", name="fk_rfid_cards_tenant_student"),
+        UniqueConstraint("school_id", "id", name="uq_rfid_cards_school_id"),
+        UniqueConstraint("school_id", "uid_digest", name="uq_rfid_cards_school_uid_digest"),
+        CheckConstraint("status IN ('active', 'blocked', 'revoked')", name="ck_rfid_cards_status"),
+        CheckConstraint("failed_pin_attempts >= 0 AND failed_pin_attempts <= 5", name="ck_rfid_cards_failed_pin_attempts"),
+        Index("ix_rfid_cards_school_student_status", "school_id", "student_id", "status"),
+    )
+
+
+class RFIDCardEvent(db.Model):
+    """Append-only card issuance, security, and lifecycle events without raw UIDs."""
+    __tablename__ = "rfid_card_events"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    rfid_card_id = db.Column(db.String(36), nullable=False)
+    actor_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    action = db.Column(db.String(32), nullable=False)
+    note = db.Column(db.String(255), nullable=False, default="")
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "rfid_card_id"], ["rfid_cards.school_id", "rfid_cards.id"], ondelete="RESTRICT", name="fk_rfid_card_events_tenant_card"),
+        Index("ix_rfid_card_events_card_created", "school_id", "rfid_card_id", "created_at"),
+    )
+
+
 class StudentAccount(TimestampMixin, db.Model):
     """Explicit user-to-student association for student and guardian portal access."""
     __tablename__ = "student_accounts"
@@ -586,12 +630,14 @@ class SalesTransaction(TimestampMixin, db.Model):
     pos_mode = db.Column(db.String(20), nullable=False)
     amount_minor = db.Column(db.BigInteger, nullable=False)
     cashier_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    rfid_card_id = db.Column(db.String(36), nullable=True)
     status = db.Column(db.String(20), nullable=False, default="posted")
 
     __table_args__ = (
         ForeignKeyConstraint(["school_id", "business_unit_id"], ["business_units.school_id", "business_units.id"], ondelete="RESTRICT", name="fk_sales_tenant_unit"),
         ForeignKeyConstraint(["school_id", "wallet_id"], ["wallets.school_id", "wallets.id"], ondelete="RESTRICT", name="fk_sales_tenant_wallet"),
         ForeignKeyConstraint(["school_id", "wallet_transaction_id"], ["wallet_transactions.school_id", "wallet_transactions.id"], ondelete="RESTRICT", name="fk_sales_tenant_wallet_transaction"),
+        ForeignKeyConstraint(["school_id", "rfid_card_id"], ["rfid_cards.school_id", "rfid_cards.id"], ondelete="RESTRICT", name="fk_sales_tenant_rfid_card"),
         UniqueConstraint("school_id", "id", name="uq_sales_school_id"),
         UniqueConstraint("school_id", "business_unit_id", "reference", name="uq_sales_unit_reference"),
         UniqueConstraint("school_id", "business_unit_id", "idempotency_key", name="uq_sales_unit_idempotency"),
@@ -727,10 +773,12 @@ class PurchaseAttempt(TimestampMixin, db.Model):
     daily_remaining_minor = db.Column(db.BigInteger, nullable=True)
     weekly_remaining_minor = db.Column(db.BigInteger, nullable=True)
     cashier_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    rfid_card_id = db.Column(db.String(36), nullable=True)
     device_reference = db.Column(db.String(120), nullable=True)
 
     __table_args__ = (
         ForeignKeyConstraint(["school_id", "business_unit_id"], ["business_units.school_id", "business_units.id"], ondelete="RESTRICT", name="fk_purchase_attempts_tenant_unit"),
+        ForeignKeyConstraint(["school_id", "rfid_card_id"], ["rfid_cards.school_id", "rfid_cards.id"], ondelete="RESTRICT", name="fk_purchase_attempts_tenant_rfid_card"),
         ForeignKeyConstraint(["school_id", "wallet_id"], ["wallets.school_id", "wallets.id"], ondelete="RESTRICT", name="fk_purchase_attempts_tenant_wallet"),
         ForeignKeyConstraint(["school_id", "sales_transaction_id"], ["sales_transactions.school_id", "sales_transactions.id"], ondelete="RESTRICT", name="fk_purchase_attempts_tenant_sale"),
         UniqueConstraint("school_id", "business_unit_id", "idempotency_key", name="uq_purchase_attempts_unit_idempotency"),
@@ -864,6 +912,16 @@ def _validate_sale_refund_invariants(session, _flush_context, _instances):
                 or wallet_tx.amount_minor != refund.amount_minor or wallet_tx.journal_entry_id != refund.journal_entry_id
                 or journal is None or journal.status != "posted"):
             raise ValueError("Refund audit must match a full posted sale, wallet credit, and posted journal")
+
+
+@event.listens_for(Session, "before_flush")
+def _protect_rfid_card_audit(session, _flush_context, _instances):
+    for record in session.dirty:
+        if isinstance(record, RFIDCardEvent) and inspect(record).persistent:
+            raise ValueError("RFID card audit events are immutable")
+    for record in session.deleted:
+        if isinstance(record, RFIDCardEvent):
+            raise ValueError("RFID card audit events cannot be deleted")
 
 
 @event.listens_for(Session, "before_flush")
