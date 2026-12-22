@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 import app as app_module
-from api.index import app as vercel_app
+import main as flask_entrypoint
 from werkzeug.test import Client
 from werkzeug.wrappers import Response
 
@@ -110,35 +110,23 @@ class PortalTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 200)
 
-    def test_vercel_rewrite_restores_home_and_static_path(self):
-        client = Client(vercel_app, Response)
-        home = client.get("/api/index?fyyapik_path=%2F")
+    def test_native_flask_entrypoint_routes_home_and_static_files(self):
+        self.assertIs(flask_entrypoint.app, app_module.app)
+        client = Client(flask_entrypoint.app, Response)
+        home = client.get("/")
         self.assertEqual(home.status_code, 200)
-        css = client.get("/api/index?fyyapik_path=%2Fstatic%2Fportal.css")
-        self.assertEqual(css.status_code, 200)
-        self.assertIn("text/css", css.content_type)
-        css.close()
+        self.assertIn(b"PORTAL SISWA / NASABAH", home.data)
+        for path in ("/static/style.css", "/static/portal.css", "/static/app.js"):
+            with self.subTest(path=path):
+                response = client.get(path)
+                self.assertEqual(response.status_code, 200)
+                response.close()
 
-        # Vercel's backend framework can route by rewritten destination path;
-        # the suffix must still restore the original Flask route.
-        suffix_home = client.get("/api/index/__path__/")
-        self.assertEqual(suffix_home.status_code, 200)
-        self.assertIn(b"PORTAL SISWA / NASABAH", suffix_home.data)
-        suffix_css = client.get("/api/index/__path__/static/portal.css")
-        self.assertEqual(suffix_css.status_code, 200)
-        self.assertIn("text/css", suffix_css.content_type)
-        suffix_css.close()
-
-        # Direct hits without the Vercel original-path marker are invalid.
-        # Never silently render the same dashboard for an unknown destination.
-        fallback = client.get("/api/index")
-        self.assertEqual(fallback.status_code, 404)
-
-    def test_vercel_rewrite_routes_each_student_feature_to_its_own_page(self):
-        client = Client(vercel_app, Response)
-        login_page = client.get("/api/index?fyyapik_path=%2F")
+    def test_native_flask_entrypoint_routes_each_student_feature(self):
+        client = Client(flask_entrypoint.app, Response)
+        login_page = client.get("/")
         login = client.post(
-            "/api/index?fyyapik_path=%2F",
+            "/",
             data={
                 "username": "siswa01",
                 "password": "siswa123",
@@ -163,29 +151,30 @@ class PortalTests(unittest.TestCase):
         }
         for path, marker in routes.items():
             with self.subTest(path=path):
-                rewritten_path = "/api/index/__path__" + path
-                response = client.get(rewritten_path)
+                response = client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(marker, response.data)
                 if path != "/siswa/dasboard":
                     self.assertNotIn(b"Dashboard Siswa / Nasabah", response.data)
 
-        tabbed = client.get(
-            "/api/index/__path__/siswa/wallet?tab=transaksi"
-        )
+        tabbed = client.get("/siswa/wallet?tab=transaksi")
         self.assertEqual(tabbed.status_code, 200)
         self.assertIn(b"Riwayat transaksi", tabbed.data)
 
-    def test_vercel_rewrite_preserves_secure_login_session(self):
+    def test_native_flask_entrypoint_preserves_secure_login_session(self):
         old_secure = app_module.app.config["SESSION_COOKIE_SECURE"]
         app_module.app.config.update(SESSION_COOKIE_SECURE=True)
-        client = Client(vercel_app, Response)
+        client = Client(flask_entrypoint.app, Response)
         base_url = "https://fyyapik.vercel.app"
         try:
-            login_page = client.get("/api/index?fyyapik_path=%2F", base_url=base_url)
+            login_page = client.get("/", base_url=base_url)
             response = client.post(
-                "/api/index?fyyapik_path=%2F",
-                data={"username": "siswa01", "password": "siswa123", "_csrf_token": self.csrf_from(login_page)},
+                "/",
+                data={
+                    "username": "siswa01",
+                    "password": "siswa123",
+                    "_csrf_token": self.csrf_from(login_page),
+                },
                 base_url=base_url,
             )
             self.assertEqual(response.status_code, 302)
@@ -194,28 +183,9 @@ class PortalTests(unittest.TestCase):
             self.assertIn("HttpOnly", cookie)
             self.assertIn("Secure", cookie)
             self.assertIn("SameSite=Lax", cookie)
-            dashboard = client.get(
-                "/api/index?fyyapik_path=%2Fsiswa%2Fhome",
-                base_url=base_url,
-            )
+            dashboard = client.get("/siswa/home", base_url=base_url)
             self.assertEqual(dashboard.status_code, 200)
             self.assertIn(b"RINGKASAN SISWA", dashboard.data)
-            # Missing rewrite metadata must fail loudly, not route every
-            # feature URL into the student dashboard.
-            fallback = client.get("/api/index", base_url=base_url)
-            self.assertEqual(fallback.status_code, 404)
-
-            admin_client = Client(vercel_app, Response)
-            admin_login_page = admin_client.get("/api/index?fyyapik_path=%2Fadmin%2Flogin", base_url=base_url)
-            admin_login = admin_client.post(
-                "/api/index?fyyapik_path=%2Fadmin%2Flogin",
-                data={"username": "admin", "password": "admin123", "_csrf_token": self.csrf_from(admin_login_page)},
-                base_url=base_url,
-            )
-            self.assertEqual(admin_login.status_code, 302)
-            self.assertEqual(admin_login.location, "/admin/dasboard")
-            admin_fallback = admin_client.get("/api/index", base_url=base_url)
-            self.assertEqual(admin_fallback.status_code, 404)
         finally:
             app_module.app.config.update(SESSION_COOKIE_SECURE=old_secure)
 

@@ -4,9 +4,9 @@ Audit baseline: branch `arena/a90c01e1-fyyapik`, commit `7326a42`.
 
 ## 1. Existing architecture
 - Flask 3.1.3 / Jinja2, Python 3.12 selected by `.python-version` (local sandbox interpreter is Python 3.11.2).
-- One monolithic `app.py` owns routing, auth, business logic, and persistence. `api/index.py` wraps Flask with a Vercel rewrite-path adapter.
-- Server-rendered HTML uses Bootstrap and existing `public/static/style.css`, `portal.css`, and `app.js`; no separate frontend framework or ORM.
-- Vercel runs `api/index.py`; rewrites route app paths and static assets through the serverless function.
+- `app.py` owns Flask routes, auth, business logic, and persistence; root `main.py` exposes the same Flask application to Vercel's native Flask adapter.
+- Server-rendered HTML uses Bootstrap and existing `public/static/style.css`, `portal.css`, and `app.js`; no separate frontend framework.
+- Vercel project uses the Flask framework preset with native path handling; no custom rewrite shim is used.
 
 ## 2. Current data model
 `data/db.json` is a schema-version-1 document with `users`, `students`, `transactions`, `announcements`, `bills`, `payments`, `savings_transactions`, and `infaq_transactions`. There are 2 demo users, 6 students, 4 wallet transactions, 1 announcement, and 12 bills. Links are string IDs only; there are no database-enforced foreign keys, indexes, migrations, or atomic cross-process writes. Existing seed data is retained.

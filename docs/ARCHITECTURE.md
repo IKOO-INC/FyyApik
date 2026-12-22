@@ -1,8 +1,8 @@
 # FyyApik Architecture
 
 ## Existing runtime
-- Python / Flask with a single `app.py`, Jinja templates and static CSS/JavaScript.
-- `api/index.py` adapts Flask requests for Vercel rewrites.
+- Python / Flask app and route handlers live in `app.py`; `main.py` exposes that same Flask app to Vercel's native Flask adapter.
+- Vercel project framework is set to Flask. Requests use Flask's original URL paths directly; no custom rewrite shim or path-restoration middleware is used.
 - Legacy routes read/write `data/db.json` locally and `/tmp/fyyapik-db.json` on Vercel. This remains a demo-only store.
 
 ## Relational foundation
