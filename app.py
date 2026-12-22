@@ -239,19 +239,6 @@ def legacy_login():
     return redirect(url_for("portal_home", next=request.values.get("next", "")))
 
 
-@app.route("/api/index", methods=["GET", "POST"])
-def api_index_fallback():
-    # Some Vercel rewrites can reach this function without the original-path marker.
-    # Serve the signed-in role's dashboard directly instead of creating a redirect loop.
-    user = current_user()
-    if user and request.method == "GET":
-        if user["role"] == "admin":
-            return admin_dashboard()
-        if user["role"] == "nasabah":
-            return student_dashboard()
-    return portal_home()
-
-
 @app.route("/logout", methods=["POST"])
 def logout():
     user = current_user()

@@ -118,10 +118,52 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(css.status_code, 200)
         self.assertIn("text/css", css.content_type)
         css.close()
+        # Direct hits without the Vercel original-path marker are invalid.
+        # Never silently render the same dashboard for an unknown destination.
         fallback = client.get("/api/index")
-        self.assertEqual(fallback.status_code, 200)
-        self.assertIn(b"PORTAL SISWA / NASABAH", fallback.data)
-        self.assertIsNone(fallback.location)
+        self.assertEqual(fallback.status_code, 404)
+
+    def test_vercel_rewrite_routes_each_student_feature_to_its_own_page(self):
+        client = Client(vercel_app, Response)
+        login_page = client.get("/api/index?__vercel_path=%2F")
+        login = client.post(
+            "/api/index?__vercel_path=%2F",
+            data={
+                "username": "siswa01",
+                "password": "siswa123",
+                "_csrf_token": self.csrf_from(login_page),
+            },
+        )
+        self.assertEqual(login.status_code, 302)
+
+        routes = {
+            "/siswa/dasboard": b"RINGKASAN SISWA",
+            "/siswa/wallet": b"<h1>Dompet</h1>",
+            "/siswa/wallet/top_up": b"<h1>Ajukan isi saldo</h1>",
+            "/siswa/spp": b"<h1>Tagihan SPP Bulanan</h1>",
+            "/siswa/daftar-tagihan": b"<h1>Tagihan lainnya</h1>",
+            "/siswa/riwayat-pembayaran": b"<h1>Riwayat pembayaran</h1>",
+            "/siswa/angsuran": b"<h1>Angsuran tagihan</h1>",
+            "/siswa/tabungan": b"<h1>Tabungan</h1>",
+            "/siswa/infaq": b"<h1>Infaq</h1>",
+            "/siswa/pendidikan": b"<h1>Pendidikan</h1>",
+            "/siswa/profile": b"<h1>Profil Siswa / Nasabah</h1>",
+            "/siswa/notifications": b"<h1>Informasi sekolah</h1>",
+        }
+        for path, marker in routes.items():
+            with self.subTest(path=path):
+                encoded_path = path.replace("/", "%2F")
+                response = client.get(f"/api/index?__vercel_path={encoded_path}")
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(marker, response.data)
+                if path != "/siswa/dasboard":
+                    self.assertNotIn(b"Dashboard Siswa / Nasabah", response.data)
+
+        tabbed = client.get(
+            "/api/index?__vercel_path=%2Fsiswa%2Fwallet&tab=transaksi"
+        )
+        self.assertEqual(tabbed.status_code, 200)
+        self.assertIn(b"Riwayat transaksi", tabbed.data)
 
     def test_vercel_rewrite_preserves_secure_login_session(self):
         old_secure = app_module.app.config["SESSION_COOKIE_SECURE"]
@@ -147,11 +189,10 @@ class PortalTests(unittest.TestCase):
             )
             self.assertEqual(dashboard.status_code, 200)
             self.assertIn(b"RINGKASAN SISWA", dashboard.data)
-            # When a rewrite marker is absent, the function fallback must not
-            # redirect the authenticated browser back into a rewrite loop.
+            # Missing rewrite metadata must fail loudly, not route every
+            # feature URL into the student dashboard.
             fallback = client.get("/api/index", base_url=base_url)
-            self.assertEqual(fallback.status_code, 200)
-            self.assertIn(b"RINGKASAN SISWA", fallback.data)
+            self.assertEqual(fallback.status_code, 404)
 
             admin_client = Client(vercel_app, Response)
             admin_login_page = admin_client.get("/api/index?__vercel_path=%2Fadmin%2Flogin", base_url=base_url)
@@ -163,8 +204,7 @@ class PortalTests(unittest.TestCase):
             self.assertEqual(admin_login.status_code, 302)
             self.assertEqual(admin_login.location, "/admin/dasboard")
             admin_fallback = admin_client.get("/api/index", base_url=base_url)
-            self.assertEqual(admin_fallback.status_code, 200)
-            self.assertIn(b"RUANG KERJA ADMIN", admin_fallback.data)
+            self.assertEqual(admin_fallback.status_code, 404)
         finally:
             app_module.app.config.update(SESSION_COOKIE_SECURE=old_secure)
 
