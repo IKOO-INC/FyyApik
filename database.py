@@ -218,6 +218,8 @@ class Student(TimestampMixin, db.Model):
     student_number = db.Column(db.String(64), nullable=False)
     national_student_number = db.Column(db.String(64), nullable=True)
     full_name = db.Column(db.String(180), nullable=False)
+    class_name = db.Column(db.String(80), nullable=False, default="")
+    created_by_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     status = db.Column(db.String(20), nullable=False, default="active")
 
     school = db.relationship("School")
@@ -567,6 +569,36 @@ class SalesItem(db.Model):
     )
 
 
+class SaleRefund(db.Model):
+    """Immutable full refund event; source POS sale and original journal are untouched."""
+    __tablename__ = "sale_refunds"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    business_unit_id = db.Column(db.String(36), nullable=False)
+    sales_transaction_id = db.Column(db.String(36), nullable=False)
+    wallet_transaction_id = db.Column(db.String(36), nullable=False)
+    journal_entry_id = db.Column(db.String(36), nullable=False)
+    reference = db.Column(db.String(80), nullable=False)
+    idempotency_key = db.Column(db.String(120), nullable=False)
+    amount_minor = db.Column(db.BigInteger, nullable=False)
+    reason = db.Column(db.String(255), nullable=False)
+    processed_by = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "business_unit_id"], ["business_units.school_id", "business_units.id"], ondelete="RESTRICT", name="fk_sale_refunds_tenant_unit"),
+        ForeignKeyConstraint(["school_id", "sales_transaction_id"], ["sales_transactions.school_id", "sales_transactions.id"], ondelete="RESTRICT", name="fk_sale_refunds_tenant_sale"),
+        ForeignKeyConstraint(["school_id", "wallet_transaction_id"], ["wallet_transactions.school_id", "wallet_transactions.id"], ondelete="RESTRICT", name="fk_sale_refunds_tenant_wallet_transaction"),
+        ForeignKeyConstraint(["school_id", "journal_entry_id"], ["journal_entries.school_id", "journal_entries.id"], ondelete="RESTRICT", name="fk_sale_refunds_tenant_journal"),
+        UniqueConstraint("school_id", "business_unit_id", "sales_transaction_id", name="uq_sale_refunds_sale_once"),
+        UniqueConstraint("school_id", "idempotency_key", name="uq_sale_refunds_idempotency"),
+        UniqueConstraint("school_id", "reference", name="uq_sale_refunds_reference"),
+        CheckConstraint("amount_minor > 0", name="ck_sale_refunds_amount_positive"),
+        Index("ix_sale_refunds_unit_created", "school_id", "business_unit_id", "created_at"),
+    )
+
+
 class InventoryMovement(TimestampMixin, db.Model):
     __tablename__ = "inventory_movements"
 
@@ -640,6 +672,7 @@ class PurchaseAttempt(TimestampMixin, db.Model):
     rejection_reason = db.Column(db.String(40), nullable=True)
     wallet_balance_minor = db.Column(db.BigInteger, nullable=True)
     daily_remaining_minor = db.Column(db.BigInteger, nullable=True)
+    weekly_remaining_minor = db.Column(db.BigInteger, nullable=True)
     cashier_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     device_reference = db.Column(db.String(120), nullable=True)
 
@@ -651,7 +684,7 @@ class PurchaseAttempt(TimestampMixin, db.Model):
         CheckConstraint("pos_mode IN ('retail', 'canteen')", name="ck_purchase_attempts_pos_mode"),
         CheckConstraint("amount_minor >= 0", name="ck_purchase_attempts_amount_nonnegative"),
         CheckConstraint("status IN ('authorized', 'rejected')", name="ck_purchase_attempts_status"),
-        CheckConstraint("rejection_reason IS NULL OR rejection_reason IN ('insufficient_balance', 'daily_limit_exceeded', 'transaction_limit_exceeded', 'wallet_frozen', 'wallet_blocked', 'card_inactive', 'card_blocked', 'unauthorized_device', 'invalid_merchant', 'product_unavailable', 'insufficient_stock', 'network_error', 'other')", name="ck_purchase_attempts_reason"),
+        CheckConstraint("rejection_reason IS NULL OR rejection_reason IN ('insufficient_balance', 'daily_limit_exceeded', 'weekly_limit_exceeded', 'transaction_limit_exceeded', 'wallet_frozen', 'wallet_blocked', 'card_inactive', 'card_blocked', 'unauthorized_device', 'invalid_merchant', 'product_unavailable', 'insufficient_stock', 'network_error', 'other')", name="ck_purchase_attempts_reason"),
         Index("ix_purchase_attempts_unit_status_created", "school_id", "business_unit_id", "status", "created_at"),
         Index("ix_purchase_attempts_wallet_created", "school_id", "wallet_id", "created_at"),
     )
@@ -752,6 +785,42 @@ def _prevent_pos_audit_mutation(session, _flush_context, _instances):
     for record in session.deleted:
         if isinstance(record, immutable_records):
             raise ValueError("POS financial and audit records cannot be deleted")
+
+
+@event.listens_for(Session, "before_flush")
+def _validate_sale_refund_invariants(session, _flush_context, _instances):
+    for refund in session.new:
+        if not isinstance(refund, SaleRefund):
+            continue
+        with session.no_autoflush:
+            sale = session.execute(select(SalesTransaction).where(
+                SalesTransaction.school_id == refund.school_id,
+                SalesTransaction.business_unit_id == refund.business_unit_id,
+                SalesTransaction.id == refund.sales_transaction_id,
+            )).scalar_one_or_none()
+            wallet_tx = session.execute(select(WalletTransaction).where(
+                WalletTransaction.school_id == refund.school_id,
+                WalletTransaction.id == refund.wallet_transaction_id,
+            )).scalar_one_or_none()
+            journal = session.execute(select(JournalEntry).where(
+                JournalEntry.school_id == refund.school_id,
+                JournalEntry.id == refund.journal_entry_id,
+            )).scalar_one_or_none()
+        if (sale is None or sale.status != "posted" or refund.amount_minor != sale.amount_minor
+                or wallet_tx is None or wallet_tx.kind != "refund" or wallet_tx.status != "posted"
+                or wallet_tx.amount_minor != refund.amount_minor or wallet_tx.journal_entry_id != refund.journal_entry_id
+                or journal is None or journal.status != "posted"):
+            raise ValueError("Refund audit must match a full posted sale, wallet credit, and posted journal")
+
+
+@event.listens_for(Session, "before_flush")
+def _protect_sale_refunds(session, _flush_context, _instances):
+    for record in session.dirty:
+        if isinstance(record, SaleRefund) and inspect(record).persistent:
+            raise ValueError("Sale refund audit records are immutable")
+    for record in session.deleted:
+        if isinstance(record, SaleRefund):
+            raise ValueError("Sale refund audit records cannot be deleted")
 
 
 @event.listens_for(Session, "before_flush")

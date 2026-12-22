@@ -6,7 +6,7 @@ create wallet transactions, posted journal entries, sales, and stock movements.
 """
 from __future__ import annotations
 
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import hashlib
 import json
@@ -68,6 +68,16 @@ def _day_start(school: School, now: datetime) -> datetime:
         zone = timezone.utc
     local = now.astimezone(zone)
     return datetime.combine(local.date(), time.min, tzinfo=zone).astimezone(timezone.utc)
+
+
+def _week_start(school: School, now: datetime) -> datetime:
+    try:
+        zone = ZoneInfo(school.timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = timezone.utc
+    local = now.astimezone(zone)
+    monday = local.date() - timedelta(days=local.weekday())
+    return datetime.combine(monday, time.min, tzinfo=zone).astimezone(timezone.utc)
 
 
 def _safe_mode_amount(unit: BusinessUnit, amount_minor, items):
@@ -221,6 +231,14 @@ def create_purchase(
                 WalletTransaction.created_at >= today_start,
             )).scalar_one()
             daily_remaining = max(0, wallet.daily_limit_minor - int(spent_today)) if wallet.daily_limit_minor else None
+            spent_week = sql.execute(select(func.coalesce(func.sum(WalletTransaction.amount_minor), 0)).where(
+                WalletTransaction.school_id == school_id,
+                WalletTransaction.wallet_id == wallet.id,
+                WalletTransaction.kind == "purchase",
+                WalletTransaction.status == "posted",
+                WalletTransaction.created_at >= _week_start(school, now),
+            )).scalar_one()
+            weekly_remaining = max(0, wallet.weekly_limit_minor - int(spent_week)) if wallet.weekly_limit_minor else None
             if unit.status != "active":
                 reason = "invalid_merchant"
             elif wallet.status == "frozen":
@@ -231,6 +249,8 @@ def create_purchase(
                 reason = "transaction_limit_exceeded"
             elif reason is None and wallet.daily_limit_minor and amount > daily_remaining:
                 reason = "daily_limit_exceeded"
+            elif reason is None and wallet.weekly_limit_minor and amount > weekly_remaining:
+                reason = "weekly_limit_exceeded"
             elif reason is None and amount > wallet.balance_minor:
                 reason = "insufficient_balance"
 
@@ -246,6 +266,7 @@ def create_purchase(
                 rejection_reason=reason,
                 wallet_balance_minor=wallet.balance_minor,
                 daily_remaining_minor=daily_remaining,
+                weekly_remaining_minor=weekly_remaining,
                 cashier_user_id=cashier_user_id,
                 device_reference=device_reference,
             )

@@ -155,6 +155,24 @@ class CashlessPOSServiceTests(unittest.TestCase):
             rejected = db.session.execute(select(PurchaseAttempt).where(PurchaseAttempt.status == "rejected")).scalars().all()
             self.assertEqual({row.rejection_reason for row in rejected}, {"daily_limit_exceeded", "transaction_limit_exceeded"})
 
+    def test_weekly_limit_is_enforced_and_rejection_is_audited_without_debit(self):
+        with self.app.app_context():
+            wallet = db.session.get(Wallet, self.wallet_id)
+            wallet.daily_limit_minor = 50_000
+            wallet.weekly_limit_minor = 25_000
+            wallet.per_transaction_limit_minor = 25_000
+            db.session.commit()
+            first = self.purchase("weekly-first", amount_minor=20_000)
+            self.assertEqual(first.status, "authorized")
+            second = self.purchase("weekly-over", amount_minor=10_000)
+            self.assertEqual(second.status, "rejected")
+            self.assertEqual(second.rejection_reason, "weekly_limit_exceeded")
+            self.assertEqual(second.weekly_remaining_minor, 5_000)
+            db.session.remove()
+            self.assertEqual(db.session.get(Wallet, self.wallet_id).balance_minor, 80_000)
+            self.assertEqual(db.session.execute(select(SalesTransaction)).scalars().all().__len__(), 1)
+            self.assertEqual(db.session.execute(select(WalletTransaction)).scalars().all().__len__(), 1)
+
     def test_insufficient_balance_is_recorded_but_not_posted(self):
         with self.app.app_context():
             wallet = db.session.execute(select(Wallet).where(Wallet.id == self.wallet_id)).scalar_one()

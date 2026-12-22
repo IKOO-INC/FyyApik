@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta, timezone
 from functools import wraps
+import click
 import hmac
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -14,13 +16,13 @@ from flask_migrate import Migrate
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import BusinessUnit, BusinessUnitMembership, InventoryMovement, JournalEntry, LedgerAccount, Organization, OrganizationMembership, Product, PurchaseAttempt, SalesItem, SalesTransaction, School, SettlementRequest, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
+from database import BusinessUnit, BusinessUnitMembership, InventoryMovement, JournalEntry, LedgerAccount, Organization, OrganizationMembership, Product, PurchaseAttempt, SaleRefund, SalesItem, SalesTransaction, School, SettlementRequest, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
 from bumm_service import (
     BUMMConflict, BUMMForbidden, BUMMInvalid, BUMMLedgerError, BUMMNotFound,
     add_business_unit_member, available_settlement_minor, create_business_unit,
-    create_product, get_wallet_limits, mark_settlement_paid, resolve_settlement,
+    create_product, create_relational_student, get_wallet_limits, mark_settlement_paid, refund_sale, resolve_settlement,
     restock_product, submit_settlement, update_wallet_limits,
 )
 from rbac import TenantSelectionRequired, UnauthorizedTenant, accessible_school_ids, has_permission, resolve_active_school
@@ -375,7 +377,72 @@ def admin_dashboard():
 @login_required("admin")
 def admin_students():
     db = load_db()
-    return render_template("admin_students.html", active="admin-siswa", students=db["students"])
+    store_label = "MongoDB Atlas" if app.config.get("MONGODB_URI") else ("JSON sementara Vercel (tidak persisten)" if _is_vercel else "penyimpanan JSON lokal")
+    return render_template("admin_students.html", active="admin-siswa", students=db["students"], store_label=store_label, can_create_students=bool(app.config.get("MONGODB_URI")) or not _is_vercel)
+
+
+@app.route("/api/admin/students", methods=["POST"])
+@login_required("admin")
+def create_legacy_student():
+    if _is_vercel and not app.config.get("MONGODB_URI"):
+        return jsonify(error="Penyimpanan persisten belum dikonfigurasi; akun siswa tidak dibuat."), 503
+    payload = request.get_json(silent=True) or request.form
+    name = str(payload.get("name", "")).strip()
+    student_class = str(payload.get("class", "")).strip()
+    username = str(payload.get("username", "")).strip().lower()
+    password = payload.get("password", "")
+    requested_id = str(payload.get("student_id", "")).strip()
+    email = str(payload.get("email", "")).strip()[:100]
+    phone = str(payload.get("phone", "")).strip()[:30]
+    if not name or len(name) > 100:
+        return jsonify(error="Nama wajib diisi dan maksimal 100 karakter."), 400
+    if not student_class or len(student_class) > 80:
+        return jsonify(error="Kelas wajib diisi dan maksimal 80 karakter."), 400
+    if not re.fullmatch(r"[a-z0-9._-]{3,32}", username):
+        return jsonify(error="Username 3–32 karakter: huruf kecil, angka, titik, garis bawah, atau tanda hubung."), 400
+    if not isinstance(password, str) or len(password) < 12 or len(password) > 128:
+        return jsonify(error="Kata sandi awal harus terdiri dari 12–128 karakter."), 400
+    student_id = requested_id or "S" + uuid.uuid4().hex[:10].upper()
+    if len(student_id) > 32 or not re.fullmatch(r"[A-Za-z0-9_-]+", student_id):
+        return jsonify(error="ID siswa hanya boleh berisi huruf, angka, garis bawah, atau tanda hubung (maksimal 32 karakter)."), 400
+    with _DB_LOCK:
+        state = load_db()
+        if any(str(item.get("id", "")).lower() == student_id.lower() for item in state.get("students", [])):
+            return jsonify(error="ID siswa sudah digunakan."), 409
+        if any(str(item.get("username", "")).lower() == username for item in state.get("users", [])):
+            return jsonify(error="Username sudah digunakan."), 409
+        student = {
+            "id": student_id,
+            "name": name,
+            "class": student_class,
+            "balance": 0,
+            "daily_limit": 15000,
+            "daily_spent": 0,
+            "weekly_limit": 85000,
+            "weekly_spent": 0,
+            "status": "Aktif",
+            "email": email,
+            "phone": phone,
+            "classes": [student_class],
+            "display_class": student_class,
+            "savings_balance": 0,
+        }
+        user = {
+            "id": "usr-" + uuid.uuid4().hex[:12],
+            "username": username,
+            "display_name": name,
+            "role": "nasabah",
+            "student_id": student_id,
+            "password_hash": generate_password_hash(password),
+            "session_version": 0,
+        }
+        state.setdefault("students", []).append(student)
+        state.setdefault("users", []).append(user)
+        try:
+            save_db(state)
+        except OSError:
+            return jsonify(error="Penyimpanan tidak tersedia; data siswa belum disimpan."), 503
+    return jsonify(ok=True, student={key: value for key, value in student.items() if key not in {"password", "password_hash"}}, username=username), 201
 
 
 @app.route("/admin/transaksi")
@@ -1112,11 +1179,20 @@ def bumm_overview_api():
         local_today = datetime.now(school_zone).date()
         start_local = datetime.combine(local_today, datetime.min.time(), tzinfo=school_zone)
         end_local = datetime.combine(local_today + timedelta(days=1), datetime.min.time(), tzinfo=school_zone)
-        totals = dict(sql_session.execute(select(SalesTransaction.business_unit_id, func.coalesce(func.sum(SalesTransaction.amount_minor), 0)).where(
+        gross_totals = dict(sql_session.execute(select(SalesTransaction.business_unit_id, func.coalesce(func.sum(SalesTransaction.amount_minor), 0)).where(
             SalesTransaction.school_id == school_id,
             SalesTransaction.business_unit_id.in_(unit_ids or ["__none__"]),
             SalesTransaction.status == "posted",
         ).group_by(SalesTransaction.business_unit_id)).all())
+        refund_totals = dict(sql_session.execute(select(SaleRefund.business_unit_id, func.coalesce(func.sum(SaleRefund.amount_minor), 0)).where(
+            SaleRefund.school_id == school_id,
+            SaleRefund.business_unit_id.in_(unit_ids or ["__none__"]),
+        ).group_by(SaleRefund.business_unit_id)).all())
+        recent_refunds = sql_session.execute(select(SaleRefund).where(
+            SaleRefund.school_id == school_id,
+            SaleRefund.sales_transaction_id.in_([row.id for row in rows] or ["__none__"]),
+        )).scalars().all()
+        refund_by_sale = {item.sales_transaction_id: item for item in recent_refunds}
         daily_units = dict(sql_session.execute(select(SalesTransaction.business_unit_id, func.coalesce(func.sum(SalesTransaction.amount_minor), 0)).where(
             SalesTransaction.school_id == school_id,
             SalesTransaction.business_unit_id.in_(unit_ids or ["__none__"]),
@@ -1124,6 +1200,15 @@ def bumm_overview_api():
             SalesTransaction.created_at >= start_local.astimezone(timezone.utc),
             SalesTransaction.created_at < end_local.astimezone(timezone.utc),
         ).group_by(SalesTransaction.business_unit_id)).all())
+        daily_refunds = dict(sql_session.execute(select(SaleRefund.business_unit_id, func.coalesce(func.sum(SaleRefund.amount_minor), 0)).where(
+            SaleRefund.school_id == school_id,
+            SaleRefund.business_unit_id.in_(unit_ids or ["__none__"]),
+            SaleRefund.created_at >= start_local.astimezone(timezone.utc),
+            SaleRefund.created_at < end_local.astimezone(timezone.utc),
+        ).group_by(SaleRefund.business_unit_id)).all())
+    totals = {unit_id: max(0, int(gross_totals.get(unit_id, 0)) - int(refund_totals.get(unit_id, 0))) for unit_id in unit_ids}
+    net_daily = {unit_id: max(0, int(daily_units.get(unit_id, 0)) - int(daily_refunds.get(unit_id, 0))) for unit_id in unit_ids}
+    can_refund = has_permission(user.id, school_id, "pos.refund.process")
     return jsonify(
         school={"id": school_id, "organization_id": organization_id},
         can_manage=has_permission(user.id, school_id, "business_units.manage"),
@@ -1131,10 +1216,14 @@ def bumm_overview_api():
         can_review_settlements=has_permission(user.id, school_id, "business_units.settlement.approve"),
         can_pay_settlements=has_permission(user.id, school_id, "business_units.settlement.pay"),
         can_manage_limits=has_permission(user.id, school_id, "wallet.limits.manage"),
+        can_read_students=has_permission(user.id, school_id, "students.read"),
+        can_manage_students=has_permission(user.id, school_id, "students.manage"),
+        can_refund=can_refund,
+        can_view_foundation_analytics=has_permission(user.id, school_id, "organization.finance.read"),
         units=[{
             "id": unit.id, "name": unit.name, "slug": unit.slug, "category": unit.category,
             "pos_mode": unit.pos_mode, "status": unit.status,
-            "today_sales_minor": int(daily_units.get(unit.id, 0)),
+            "today_sales_minor": int(net_daily.get(unit.id, 0)),
             "sales_minor": int(totals.get(unit.id, 0)),
             "product_count": sum(1 for p in products if p.business_unit_id == unit.id),
             "member_count": sum(1 for m in member_rows if m.business_unit_id == unit.id),
@@ -1142,11 +1231,120 @@ def bumm_overview_api():
             "members": [{"id": m.id, "email": member_users[m.user_id].email, "name": member_users[m.user_id].full_name, "role": m.role} for m in member_rows if m.business_unit_id == unit.id and m.user_id in member_users],
         } for unit in units],
         recent_sales=[{
-            "reference": tx.reference, "business_unit_id": tx.business_unit_id,
-            "amount_minor": tx.amount_minor, "status": tx.status,
+            "id": tx.id, "reference": tx.reference, "business_unit_id": tx.business_unit_id,
+            "amount_minor": tx.amount_minor, "status": "refunded" if tx.id in refund_by_sale else tx.status,
+            "refund_reference": refund_by_sale[tx.id].reference if tx.id in refund_by_sale else None,
             "created_at": tx.created_at.isoformat() if tx.created_at else None,
         } for tx in rows[:30]],
     )
+
+
+@app.route("/bumm/receipt/<sale_id>")
+def bumm_receipt(sale_id):
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        result = sql_session.execute(select(SalesTransaction, BusinessUnit, Student).join(
+            BusinessUnit,
+            (BusinessUnit.school_id == SalesTransaction.school_id) & (BusinessUnit.id == SalesTransaction.business_unit_id),
+        ).join(
+            Wallet,
+            (Wallet.school_id == SalesTransaction.school_id) & (Wallet.id == SalesTransaction.wallet_id),
+        ).join(
+            Student,
+            (Student.school_id == Wallet.school_id) & (Student.id == Wallet.student_id),
+        ).where(SalesTransaction.school_id == school_id, SalesTransaction.id == sale_id)).first()
+        if result is None:
+            return _relational_api_error("Transaksi penjualan tidak ditemukan", 404)
+        sale, unit, student = result
+        lines = sql_session.execute(select(SalesItem, Product).join(
+            Product,
+            (Product.school_id == SalesItem.school_id) & (Product.business_unit_id == SalesItem.business_unit_id) & (Product.id == SalesItem.product_id),
+        ).where(SalesItem.school_id == school_id, SalesItem.sales_transaction_id == sale_id)).all()
+        refund = sql_session.execute(select(SaleRefund).where(SaleRefund.school_id == school_id, SaleRefund.sales_transaction_id == sale_id)).scalar_one_or_none()
+        school = sql_session.get(School, school_id)
+    _allowed_unit, role = _bumm_unit_access(user.id, school_id, unit.id)
+    if role not in {"admin", "manager", "cashier", "foundation"}:
+        return _relational_api_error("Permission denied", 403)
+    return render_template("bumm_receipt.html", sale=sale, unit=unit, student=student,
+                           school=school, lines=lines, refund=refund)
+
+
+@app.route("/api/v1/bumm/foundation/overview", methods=["GET"])
+def bumm_foundation_overview_api():
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    if not has_permission(user.id, school_id, "organization.finance.read"):
+        return _relational_api_error("Permission denied", 403)
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        school = sql_session.execute(select(School).where(School.id == school_id, School.status == "active")).scalar_one_or_none()
+        if school is None or not school.organization_id:
+            return _relational_api_error("Sekolah tidak terhubung ke yayasan", 404)
+        organization = sql_session.execute(select(Organization).where(Organization.id == school.organization_id, Organization.status == "active")).scalar_one_or_none()
+        membership = sql_session.execute(select(OrganizationMembership.id).where(
+            OrganizationMembership.organization_id == school.organization_id,
+            OrganizationMembership.user_id == user.id,
+            OrganizationMembership.status == "active",
+        )).scalar_one_or_none()
+        if organization is None or membership is None:
+            return _relational_api_error("Akses yayasan tidak ditemukan", 403)
+        schools = sql_session.execute(select(School.id, School.name).where(
+            School.organization_id == organization.id, School.status == "active",
+        ).order_by(School.name)).all()
+        school_ids = [row.id for row in schools]
+        gross = dict(sql_session.execute(select(SalesTransaction.school_id, func.coalesce(func.sum(SalesTransaction.amount_minor), 0)).where(
+            SalesTransaction.school_id.in_(school_ids or ["__none__"]), SalesTransaction.status == "posted",
+        ).group_by(SalesTransaction.school_id)).all())
+        refunds = dict(sql_session.execute(select(SaleRefund.school_id, func.coalesce(func.sum(SaleRefund.amount_minor), 0)).where(
+            SaleRefund.school_id.in_(school_ids or ["__none__"]),
+        ).group_by(SaleRefund.school_id)).all())
+        units = dict(sql_session.execute(select(BusinessUnit.school_id, func.count(BusinessUnit.id)).where(
+            BusinessUnit.school_id.in_(school_ids or ["__none__"]), BusinessUnit.status == "active",
+        ).group_by(BusinessUnit.school_id)).all())
+        paid = dict(sql_session.execute(select(SettlementRequest.school_id, func.coalesce(func.sum(SettlementRequest.amount_minor), 0)).where(
+            SettlementRequest.school_id.in_(school_ids or ["__none__"]), SettlementRequest.status == "paid",
+        ).group_by(SettlementRequest.school_id)).all())
+    return jsonify(organization={"id": organization.id, "name": organization.name}, schools=[{
+        "id": row.id, "name": row.name, "active_units": int(units.get(row.id, 0)),
+        "net_sales_minor": max(0, int(gross.get(row.id, 0)) - int(refunds.get(row.id, 0))),
+        "refunds_minor": int(refunds.get(row.id, 0)),
+        "settlements_paid_minor": int(paid.get(row.id, 0)),
+    } for row in schools])
+
+
+@app.route("/api/v1/admin/students", methods=["GET", "POST"])
+def relational_admin_students_api():
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    if request.method == "GET":
+        if not has_permission(user.id, school_id, "students.read"):
+            return _relational_api_error("Permission denied", 403)
+        with Session(db.engine, expire_on_commit=False) as sql_session:
+            rows = sql_session.execute(select(Student).where(Student.school_id == school_id).order_by(Student.created_at.desc()).limit(100)).scalars().all()
+        return jsonify(students=[{"id": row.id, "student_number": row.student_number, "full_name": row.full_name,
+                                  "class_name": row.class_name, "status": row.status} for row in rows])
+    payload = request.get_json(silent=True) or {}
+    try:
+        student, account = create_relational_student(
+            school_id=school_id, actor_user_id=user.id,
+            student_number=payload.get("student_number", ""),
+            full_name=payload.get("full_name", ""), class_name=payload.get("class_name", ""),
+            email=payload.get("email", ""), password=payload.get("password", ""),
+            daily_limit_minor=payload.get("daily_limit_minor", 15000),
+            weekly_limit_minor=payload.get("weekly_limit_minor", 85000),
+            per_transaction_limit_minor=payload.get("per_transaction_limit_minor", 15000),
+        )
+    except (BUMMForbidden, BUMMNotFound, BUMMConflict, BUMMInvalid) as exc:
+        return _bumm_error_response(exc)
+    except IntegrityError:
+        return _relational_api_error("Nomor siswa atau email sudah digunakan; tidak ada data yang berubah", 409)
+    return jsonify(ok=True, student={"id": student.id, "student_number": student.student_number,
+                                     "full_name": student.full_name, "class_name": student.class_name,
+                                     "status": student.status, "wallet_balance_minor": 0},
+                   login_email=account.email), 201
 
 
 @app.route("/api/v1/bumm/units", methods=["POST"])
@@ -1339,6 +1537,29 @@ def bumm_wallet_limits_api():
     return jsonify(result)
 
 
+@app.route("/api/v1/bumm/sales/<sale_id>/refund", methods=["POST"])
+def bumm_refund_sale_api(sale_id):
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    payload = request.get_json(silent=True) or {}
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        sale = sql_session.execute(select(SalesTransaction).where(
+            SalesTransaction.school_id == school_id, SalesTransaction.id == sale_id,
+        )).scalar_one_or_none()
+    if sale is None:
+        return _relational_api_error("Transaksi penjualan tidak ditemukan", 404)
+    try:
+        refund = refund_sale(
+            school_id=school_id, business_unit_id=sale.business_unit_id, sale_id=sale.id,
+            actor_user_id=user.id, idempotency_key=request.headers.get("Idempotency-Key", ""),
+            reason=payload.get("reason", ""),
+        )
+    except (BUMMForbidden, BUMMNotFound, BUMMConflict, BUMMInvalid, BUMMLedgerError) as exc:
+        return _bumm_error_response(exc)
+    return jsonify(id=refund.id, reference=refund.reference, amount_minor=refund.amount_minor, status="refunded"), 201
+
+
 @app.route("/api/v1/pos/business-units", methods=["GET"])
 def relational_pos_business_units_api():
     if not app.config.get("POS_SIMULATOR_ENABLED", False):
@@ -1443,10 +1664,75 @@ def relational_pos_rejections_api():
         "reason": item.rejection_reason,
         "wallet_balance_minor": item.wallet_balance_minor,
         "daily_remaining_minor": item.daily_remaining_minor,
+        "weekly_remaining_minor": item.weekly_remaining_minor,
         "cashier_user_id": item.cashier_user_id,
         "device_reference": item.device_reference,
         "created_at": item.created_at.isoformat() if item.created_at else None,
     } for item in rows])
+
+
+@app.cli.command("mongo-snapshot")
+@click.option("--write", "write_snapshot", is_flag=True, help="Write a new, verified snapshot to the configured MongoDB database.")
+@click.option("--database", "target_database", default=None, help="MongoDB destination database (defaults to MONGODB_MIGRATION_DATABASE).")
+@click.option("--legacy-file", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None, help="Explicit JSON source file to include; the repository demo seed is never copied implicitly.")
+def mongo_snapshot_command(write_snapshot, target_database, legacy_file):
+    """Preview or stage-copy all SQL tables and legacy state to MongoDB.
+
+    The command is non-destructive and does not switch application runtime to Mongo.
+    """
+    from mongo_migration import preview_sql_snapshot, snapshot_to_mongodb
+    if target_database is None:
+        target_database = os.environ.get("MONGODB_MIGRATION_DATABASE", "fyyapik_migration_snapshot").strip()
+    plan = preview_sql_snapshot(db.engine)
+    if not write_snapshot:
+        click.echo(json.dumps({"mode": "preview_only", "sql_dialect": db.engine.dialect.name, "tables": plan}, ensure_ascii=False, indent=2))
+        click.echo("No records were written. Add --write after setting MONGODB_URI to create a verified snapshot.")
+        return
+    uri = app.config.get("MONGODB_URI", "").strip()
+    if not uri:
+        raise click.ClickException("MONGODB_URI is not configured. Add it as a Sensitive environment variable; do not paste it into this command or chat.")
+    if not target_database:
+        raise click.ClickException("MongoDB destination database is empty.")
+    try:
+        if legacy_file is not None:
+            legacy_state = _read_json(legacy_file)
+        elif uri:
+            from pymongo import MongoClient
+            from mongo_store import STATE_DOCUMENT_ID
+            source_client = MongoClient(uri, appname="FyyApik-Migration-Source", serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
+            try:
+                source_client.admin.command("ping")
+                existing = source_client[app.config["MONGODB_DATABASE"]]["application_state"].find_one({"_id": STATE_DOCUMENT_ID})
+            finally:
+                source_client.close()
+            if existing is not None:
+                legacy_state = existing.get("data")
+            elif DATA_FILE.exists() and DATA_FILE != SEED_FILE:
+                legacy_state = _read_json(DATA_FILE)
+            else:
+                raise click.ClickException("No non-demo JSON state was found. Pass --legacy-file with an explicit source; the repository demo seed is not copied implicitly.")
+        elif DATA_FILE.exists() and DATA_FILE != SEED_FILE:
+            legacy_state = _read_json(DATA_FILE)
+        else:
+            raise click.ClickException("No non-demo JSON source selected. Use --legacy-file to specify a reviewed JSON export.")
+        result = snapshot_to_mongodb(
+            engine=db.engine, mongo_uri=uri,
+            source_database=db.engine.dialect.name,
+            target_database=target_database,
+            legacy_state=legacy_state,
+        )
+    except click.ClickException:
+        raise
+    except Exception:
+        raise click.ClickException("Snapshot export failed or could not be verified. Source data was not modified; check Atlas access and retry after reviewing the run manifest.") from None
+    click.echo(json.dumps({
+        "state": result["state"], "run_id": result["run_id"],
+        "sql_tables": len(result["tables"]),
+        "sql_rows": sum(table["rows"] for table in result["tables"]),
+        "legacy_state_verified": result["legacy_state_verified"],
+        "destination_database": target_database,
+    }, ensure_ascii=False, indent=2))
+    click.echo("This is a verified snapshot only. Application traffic still uses the configured SQL/legacy store until a separate cutover is designed and validated.")
 
 
 @app.cli.command("seed-rbac")

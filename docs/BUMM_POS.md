@@ -1,59 +1,70 @@
-# BUMM Client and POS foundation
+# BUMM Client and relational POS foundation
 
-BUMM Client (`/bumm`) is a responsive Flask interface for the relational business-unit workflows described here. This is an incremental product surface, **not** a claim that FyyApik is a complete ERP or that payment hardware has been integrated.
+BUMM Client (`/bumm`) is a responsive Flask interface for school/foundation business-unit workflows. It is incremental—not a completed ERP or a physical payment-device integration.
 
 ## Implemented workflows
 
-The client and relational API support:
+- create school-linked `retail` and `canteen` units; assign/reactivate unit members by role;
+- create relational student accounts as a school administrator, including student record, login identity, school membership, zero-balance wallet, safe starting limits, and an admin audit reference; duplicate student numbers/emails conflict atomically;
+- manage retail products and stock with immutable inventory movement records;
+- view selected-school unit, member, product, recent-sale, and net sales summaries;
+- view cross-school foundation aggregates only for an authorized active organization member with finance permission (aggregate-only, no student details);
+- configure daily/weekly/per-transaction wallet limits by student number; preserve before/after audit history;
+- enforce school-local daily, weekly (Monday through Sunday), and per-transaction spending limits at POS. A zero limit means unlimited. Rejected purchases create no wallet debit or sale;
+- request merchant settlement against posted, unpaid sales, approve/reject, and manually attest payment by reference. Posting creates a balanced journal (Dr merchant payable `2300`, Cr cash `1000`) and cannot be repeated. The bank reference is **not** verified by a provider;
+- issue a full, idempotent POS refund to the student wallet when unpaid merchant payables can cover it. It writes a balanced compensating journal, restores retail inventory, and records immutable refund history without mutating the original sale. Refunds are blocked when settled payables are insufficient;
+- render browser-printable receipts and “Save as PDF” from the sale snapshot. This is not a thermal-printer integration.
 
-- create school-linked business units (`retail` or `canteen`) and assign an initial manager;
-- add/reactivate unit members with `admin`, `manager`, `cashier`, or `inventory_staff` roles, after validating their active school/foundation membership;
-- create retail products with exact integer prices and initial stock, plus auditable restock movements;
-- inspect units, assigned members, products, recent posted sales, sales totals, and same-day totals for the selected school;
-- search one student by school-local student number, configure daily/weekly/per-transaction wallet limits, and retain immutable before/after audit records;
-- request merchant settlement against posted, unpaid sales, approve/reject it, and let an authorized finance actor manually attest that payment was made by entering a transfer reference; this atomically records a balanced journal (debit merchant payable `2300`, credit cash `1000`) and prevents a second posting. The reference is not verified against a bank or payment provider;
-- access POS simulator and rejection-monitoring API where explicitly enabled in local/dev environments.
+Relational student provisioning uses the selected SQL school tenant and has separate credentials from the legacy JSON demo portal. Legacy admin pages can also create a demo-store student; that data is persistent only if its configured JSON/Atlas store is durable. Vercel blocks legacy student creation when its persistent Mongo store is not configured.
 
-Every workflow is scoped to the authenticated relational user's validated active school and permission/membership. The client does not display wallet balances in the limit editor. Monetary values are integer IDR units; zero wallet limit means unlimited. Settlement entries and limit-change audit records are retained and protected from mutation at the application layer; PostgreSQL migrations also install database triggers for these audit records.
+## API and setup
 
-## Client and API
-
-- UI: `GET /bumm` (login through the relational session form inside the client).
-- `GET /api/v1/bumm/overview` — unit summary, member roles, sales totals and latest sale rows.
-- `POST /api/v1/bumm/units` — create unit under the active school's foundation.
-- `POST /api/v1/bumm/units/<unit_id>/members` — add or reactivate a unit member.
-- `GET|POST /api/v1/bumm/units/<unit_id>/products` — list/create retail products.
-- `POST /api/v1/bumm/units/<unit_id>/products/<product_id>/restock` — add stock and a movement audit.
-- `GET|POST /api/v1/bumm/units/<unit_id>/settlements` — view merchant availability/history and request settlement. Requests require `Idempotency-Key`.
-- `POST /api/v1/bumm/settlements/<request_id>/(approve|reject|pay)` — authorized review or payment recording.
-- `GET /api/v1/bumm/wallet-limits?student_number=...` and `POST /api/v1/bumm/wallet-limits` — read or update limits, retaining before/after audit history.
-- Existing POS API: `GET /api/v1/pos/business-units`, `POST /api/v1/pos/purchases`, `GET /api/v1/pos/rejections`.
-
-API calls use the relational session cookie and CSRF token. The relational API is disabled by default; set `FYYAPIK_RELATIONAL_API_ENABLED=1` only after the relational database has been migrated and configured. `flask --app app db upgrade` applies schema migrations, then `flask --app app seed-rbac` creates/updates the permission catalog and baseline grants. The BUMM client can load while the API is disabled, but cannot authenticate or save data until the feature gate is enabled.
-
-For local POS simulator testing, set both flags:
+The BUMM APIs use the relational session cookie and CSRF protection, scoped to the validated active school. The relational API is disabled by default.
 
 ```sh
-FYYAPIK_RELATIONAL_API_ENABLED=1 FYYAPIK_POS_SIMULATOR_ENABLED=1 flask --app app run
+# Configure a reviewed PostgreSQL DATABASE_URL first
+flask --app app db upgrade
+flask --app app seed-rbac
+FYYAPIK_RELATIONAL_API_ENABLED=1 flask --app app run
 ```
 
-The simulator is forcibly disabled when `VERCEL=1`; it is not a real RFID/card payment integration. Existing legacy admin pages still use their JSON demo store and are separate from the relational BUMM client login.
+Relevant routes:
 
-## Migrations and verification
+- `GET /api/v1/bumm/overview` — active-school dashboard and recent sales;
+- `GET /api/v1/bumm/foundation/overview` — organization-scoped aggregates;
+- `GET|POST /api/v1/admin/students` — list or provision relational students;
+- `POST /api/v1/bumm/units`, `POST /api/v1/bumm/units/<id>/members`;
+- `GET|POST /api/v1/bumm/units/<id>/products`, `POST /api/v1/bumm/units/<id>/products/<product_id>/restock`;
+- `GET|POST /api/v1/bumm/units/<id>/settlements`, `POST /api/v1/bumm/settlements/<request_id>/(approve|reject|pay)`;
+- `GET /api/v1/bumm/wallet-limits?student_number=...`, `POST /api/v1/bumm/wallet-limits`;
+- `POST /api/v1/bumm/sales/<sale_id>/refund`, `GET /bumm/receipt/<sale_id>`;
+- existing POS routes `GET /api/v1/pos/business-units`, `POST /api/v1/pos/purchases`, and `GET /api/v1/pos/rejections`.
 
-- `7a44f970b11c` adds the original business-unit/POS schema.
-- `965ab1c4d7e0` adds audited merchant settlement requests and PostgreSQL transition/delete guards.
-- `a121c4e88f90` adds immutable wallet-limit audit history and PostgreSQL update/delete guards.
+For local simulator tests only, set both `FYYAPIK_RELATIONAL_API_ENABLED=1` and `FYYAPIK_POS_SIMULATOR_ENABLED=1`. The simulator remains forcibly disabled on Vercel. No real RFID transaction is supported.
 
-These revisions have been exercised by a full fresh SQLite `flask db upgrade`. Automated tests currently cover BUMM page/API, tenant-scoped unit/product/member flows, wallet-limit audit, settlement idempotency, approval/payment, balanced journal entries, and the existing POS/wallet flows. PostgreSQL trigger execution, row-lock concurrency, production data migration, and real Atlas/production connections are **not** verified here. Downgrades refuse to drop settlement or wallet-limit audit history once records exist.
+## Database migrations and tests
 
-## Still not implemented
+Migrations currently extend through `d60007fdad88`:
 
-- cross-school foundation dashboard/analytics (current dashboard is for the selected school);
-- RFID/card reader bridge, registered-device authentication, or hardware payment;
-- receipt printing;
-- refund/reversal service (sales and posted journals remain immutable, so do not alter or fake reversals);
-- automated reconciliation/settlement bank verification;
-- weekly wallet-limit enforcement in the existing POS service (daily and per-transaction limits are enforced; weekly configuration is stored and audited but not yet enforced at purchase time).
+- `7a44f970b11c` business units/POS;
+- `965ab1c4d7e0` merchant settlements;
+- `a121c4e88f90` wallet-limit audit;
+- `b37b3d2085e1` weekly limit audit/enforcement;
+- `c0a1e36f1990` immutable POS refund events;
+- `d60007fdad88` relational student provisioning fields.
 
-Do not enable the simulator in production, and do not treat a locally applied SQLite migration as proof of a safe production upgrade.
+Fresh SQLite migration and automated service/API tests are part of local verification. PostgreSQL trigger behavior and row-lock/concurrency behavior have not been verified in this environment. Migration downgrades refuse to destroy refund, settlement, or limit audit data.
+
+## MongoDB migration status
+
+`flask --app app mongo-snapshot` previews the currently configured SQL database's tables/counts without writing. `--write` copies every reflected SQL table and an explicitly selected legacy JSON/Atlas state into run-specific collections in `MONGODB_MIGRATION_DATABASE`, then verifies row counts and hashes. It never deletes or rewrites the SQL source or existing Mongo collections. Use `--legacy-file` only for a reviewed source export; the repository demo seed is never copied implicitly.
+
+This is a **staging snapshot**, not a runtime cutover. SQLAlchemy wallet/ledger/POS operations still require SQL for transactions, locks, and constraints. The Atlas URI is currently unconfigured, so no remote migration has been run. A full MongoDB-only runtime needs a separately designed transaction/repository rewrite, reconciliation, and production validation; do not switch `DATABASE_URL` to MongoDB.
+
+## Still not implemented / externally blocked
+
+- actual RFID/card-reader driver, device enrollment protocol, secure hardware authentication, and live device test (requires reader/vendor protocol and hardware);
+- external bank/payment-provider verification or automated reconciliation;
+- full MongoDB-only runtime cutover (snapshot tool is not a replacement backend).
+
+Do not enable the POS simulator in production. Do not treat SQLite migration success as proof of PostgreSQL readiness, and do not mark a manually entered transfer reference as bank-verified.

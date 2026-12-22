@@ -62,6 +62,7 @@ PERMISSION_CATALOG = {
     "products.read": "View authorized business unit products",
     "products.manage": "Manage products and stock in an authorized business unit",
     "pos.purchase.create": "Process a student-wallet purchase at an authorized POS",
+    "pos.refund.process": "Process a full refund to a student wallet",
     "pos.rejections.read": "Review rejected purchase attempts for authorized business units",
     "business_units.settlement.approve": "Approve or reject merchant settlement requests",
     "business_units.settlement.pay": "Record verified settlement payments to merchants",
@@ -80,7 +81,7 @@ ROLE_GRANTS = {
         "finance.billing.manage", "finance.payment.record",
         "finance.payment.approve", "finance.journal.post", "wallet.read",
         "wallet.topup.approve", "wallet.limits.manage", "business_units.read", "business_units.manage",
-        "business_units.users.manage", "products.read", "products.manage", "pos.rejections.read",
+        "business_units.users.manage", "products.read", "products.manage", "pos.refund.process", "pos.rejections.read",
     },
     "academic_admin": {
         "students.read", "academics.read", "academics.manage",
@@ -89,7 +90,7 @@ ROLE_GRANTS = {
     "finance_admin": {
         "students.read", "finance.read", "finance.billing.manage",
         "finance.payment.record", "finance.payment.approve",
-        "finance.journal.post", "wallet.read", "wallet.topup.approve", "wallet.limits.manage",
+        "finance.journal.post", "wallet.read", "wallet.topup.approve", "wallet.limits.manage", "pos.refund.process",
     },
     "finance_approver": {
         "finance.read", "finance.payment.approve", "wallet.read",
@@ -97,7 +98,7 @@ ROLE_GRANTS = {
     },
     "treasurer": {
         "finance.read", "finance.payment.record", "finance.payment.approve",
-        "finance.journal.post", "wallet.read", "wallet.topup.approve",
+        "finance.journal.post", "wallet.read", "wallet.topup.approve", "pos.refund.process",
     },
     "teacher": {"students.read", "academics.read", "attendance.record", "grades.manage"},
     "cashier": {"students.read", "finance.payment.record", "wallet.read", "wallet.sale.create", "pos.purchase.create"},

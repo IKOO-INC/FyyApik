@@ -335,6 +335,28 @@ class PortalTests(unittest.TestCase):
         wallet = self.client.get("/siswa/wallet?tab=transaksi")
         self.assertIn(b"Setoran tes", wallet.data)
 
+    def test_admin_can_create_student_and_portal_account_atomically(self):
+        self.login(role="admin", username="admin", password="admin123")
+        page = self.client.get("/admin/siswa")
+        self.assertIn(b"Tambah siswa", page.data)
+        response = self.client.post("/api/admin/students", json={
+            "name": "Siswa Baru", "class": "X IPA 1", "student_id": "NEW-2026-01",
+            "username": "siswa.baru", "password": "Passphrase!2026", "email": "baru@example.test",
+        }, headers={"X-CSRF-Token": self.csrf})
+        self.assertEqual(response.status_code, 201, response.get_json())
+        created = response.get_json()["student"]
+        self.assertEqual(created["id"], "NEW-2026-01")
+        self.assertEqual(created["balance"], 0)
+        state = app_module.load_db()
+        user = next(row for row in state["users"] if row["username"] == "siswa.baru")
+        self.assertEqual(user["student_id"], created["id"])
+        self.assertNotEqual(user["password_hash"], "Passphrase!2026")
+        duplicate = self.client.post("/api/admin/students", json={
+            "name": "Duplikat", "class": "X IPA 1", "student_id": "NEW-2026-02",
+            "username": "siswa.baru", "password": "AnotherPass!2026",
+        }, headers={"X-CSRF-Token": self.csrf})
+        self.assertEqual(duplicate.status_code, 409)
+
     def test_admin_is_separate_and_insufficient_withdrawal_rejected(self):
         student_login = self.client.get("/")
         self.assertEqual(student_login.status_code, 200)

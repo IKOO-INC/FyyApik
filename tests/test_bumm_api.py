@@ -167,6 +167,37 @@ class BUMMApiTests(unittest.TestCase):
             self.assertEqual(sum(row.credit_minor for row in lines), 10000)
         self.assertEqual(self.admin_client.get(f"/api/v1/bumm/units/{self.unit_id}/settlements").status_code, 200)
 
+    def test_school_admin_can_provision_relational_student_and_zero_balance_wallet(self):
+        admin_csrf = self.login(self.admin_client, self.admin_email, "admin-secret")
+        response = self.post(self.admin_client, admin_csrf, "/api/v1/admin/students", {
+            "student_number": "NEW-001", "full_name": "Siswa Relasional", "class_name": "VII A",
+            "email": "siswa.rel@example.test", "password": "Secure-First-Login-2026",
+        })
+        self.assertEqual(response.status_code, 201, response.get_json())
+        new_student_id = response.get_json()["student"]["id"]
+        self.assertEqual(response.get_json()["student"]["wallet_balance_minor"], 0)
+        self.assertEqual(response.get_json()["login_email"], "siswa.rel@example.test")
+        duplicate = self.post(self.admin_client, admin_csrf, "/api/v1/admin/students", {
+            "student_number": "NEW-002", "full_name": "Duplikat", "class_name": "VII A",
+            "email": "siswa.rel@example.test", "password": "Secure-First-Login-2026",
+        })
+        self.assertEqual(duplicate.status_code, 409)
+        with app_module.app.app_context():
+            from database import Student as StudentModel, StudentAccount, Wallet as WalletModel
+            from sqlalchemy import select
+            student = db.session.get(StudentModel, new_student_id)
+            self.assertEqual(student.class_name, "VII A")
+            account = db.session.execute(select(StudentAccount).where(StudentAccount.student_id == student.id)).scalar_one()
+            wallet = db.session.execute(select(WalletModel).where(WalletModel.student_id == student.id)).scalar_one()
+            self.assertEqual(account.relationship, "student")
+            self.assertEqual(wallet.balance_minor, 0)
+            self.assertEqual((wallet.daily_limit_minor, wallet.weekly_limit_minor, wallet.per_transaction_limit_minor), (15000, 85000, 15000))
+        student_client = app_module.app.test_client()
+        student_csrf = student_client.get("/api/v1/session").get_json()["csrf_token"]
+        login = student_client.post("/api/v1/session", json={"email":"siswa.rel@example.test", "password":"Secure-First-Login-2026", "school_id":self.school_id}, headers={"X-CSRF-Token":student_csrf})
+        self.assertEqual(login.status_code, 200, login.get_json())
+        self.assertEqual(student_client.get("/api/v1/wallet").status_code, 200)
+
     def test_wallet_limits_are_tenant_scoped_and_audited(self):
         csrf = self.login(self.admin_client, self.admin_email, "admin-secret")
         read = self.admin_client.get("/api/v1/bumm/wallet-limits?student_number=BUMM-1")
@@ -186,6 +217,61 @@ class BUMMApiTests(unittest.TestCase):
             "weekly_limit_minor": 0, "per_transaction_limit_minor": 0,
         })
         self.assertEqual(bad.status_code, 400)
+
+    def test_full_refund_is_idempotent_and_posts_wallet_stock_and_balanced_journal(self):
+        admin_csrf = self.login(self.admin_client, self.admin_email, "admin-secret")
+        product = self.post(self.admin_client, admin_csrf, f"/api/v1/bumm/units/{self.unit_id}/products", {
+            "sku": "REFUND-1", "name": "Buku", "unit_price_minor": 5000, "stock_quantity": 3,
+        })
+        self.assertEqual(product.status_code, 201, product.get_json())
+        cashier_csrf = self.login(self.cashier_client, self.cashier_email, "cashier-secret")
+        sale = self.post(self.cashier_client, cashier_csrf, "/api/v1/pos/purchases", {
+            "business_unit_id": self.unit_id, "student_id": self.student_id,
+            "items": [{"product_id": product.get_json()["id"], "quantity": 2}],
+        }, key="refund-sale-1")
+        self.assertEqual(sale.status_code, 200, sale.get_json())
+        sale_id = sale.get_json()["sales_transaction_id"]
+        refund = self.post(self.admin_client, admin_csrf, f"/api/v1/bumm/sales/{sale_id}/refund", {"reason": "Produk tidak sesuai"}, key="refund-once-1")
+        self.assertEqual(refund.status_code, 201, refund.get_json())
+        repeated = self.post(self.admin_client, admin_csrf, f"/api/v1/bumm/sales/{sale_id}/refund", {"reason": "Produk tidak sesuai"}, key="refund-once-1")
+        self.assertEqual(repeated.status_code, 201, repeated.get_json())
+        self.assertEqual(repeated.get_json()["id"], refund.get_json()["id"])
+        second_refund = self.post(self.admin_client, admin_csrf, f"/api/v1/bumm/sales/{sale_id}/refund", {"reason": "Percobaan kedua"}, key="refund-once-2")
+        self.assertEqual(second_refund.status_code, 409)
+        receipt = self.admin_client.get(f"/bumm/receipt/{sale_id}")
+        self.assertEqual(receipt.status_code, 200)
+        self.assertIn(b"Cetak / Simpan PDF", receipt.data)
+        self.assertIn(b"Refund penuh", receipt.data)
+        with app_module.app.app_context():
+            from database import InventoryMovement, JournalEntry, JournalLine, Product as ProductModel, SaleRefund, Wallet as WalletModel, WalletTransaction
+            from sqlalchemy import select
+            product_row = db.session.get(ProductModel, product.get_json()["id"])
+            wallet = db.session.execute(select(WalletModel).where(WalletModel.student_id == self.student_id)).scalar_one()
+            self.assertEqual(product_row.stock_quantity, 3)
+            self.assertEqual(wallet.balance_minor, 50000)
+            transactions = db.session.execute(select(WalletTransaction).where(WalletTransaction.kind == "refund")).scalars().all()
+            self.assertEqual(len(transactions), 1)
+            refund_row = db.session.get(SaleRefund, refund.get_json()["id"])
+            journal = db.session.get(JournalEntry, refund_row.journal_entry_id)
+            lines = db.session.execute(select(JournalLine).where(JournalLine.journal_entry_id == journal.id)).scalars().all()
+            self.assertEqual(sum(line.debit_minor for line in lines), 10000)
+            self.assertEqual(sum(line.credit_minor for line in lines), 10000)
+            self.assertEqual(journal.status, "posted")
+            self.assertEqual(db.session.execute(select(InventoryMovement).where(InventoryMovement.reason == "return")).scalars().one().quantity_delta, 2)
+        summary = self.admin_client.get("/api/v1/bumm/overview").get_json()
+        unit_summary = next(row for row in summary["units"] if row["id"] == self.unit_id)
+        self.assertEqual(unit_summary["sales_minor"], 0)
+
+    def test_foundation_analytics_are_limited_to_member_organization(self):
+        self.login(self.founder_client, self.founder_email, "founder-secret")
+        response = self.founder_client.get("/api/v1/bumm/foundation/overview")
+        self.assertEqual(response.status_code, 200, response.get_json())
+        data = response.get_json()
+        self.assertEqual(data["organization"]["id"], self.org_id)
+        self.assertEqual([school["id"] for school in data["schools"]], [self.school_id])
+        self.login(self.cashier_client, self.cashier_email, "cashier-secret")
+        no_access = self.cashier_client.get("/api/v1/bumm/foundation/overview")
+        self.assertEqual(no_access.status_code, 403)
 
     def test_settlement_requires_member_and_never_exceeds_unsettled_sales(self):
         csrf = self.login(self.admin_client, self.admin_email, "admin-secret")
