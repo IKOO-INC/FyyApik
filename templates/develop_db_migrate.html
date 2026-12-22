@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Migrasi JSON ke MongoDB Atlas · FyyApik</title>
+  <style>
+    :root{color-scheme:light;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;background:#f4f7fb;color:#152238}
+    body{margin:0;padding:32px 16px}.card{max-width:760px;margin:0 auto;background:#fff;border:1px solid #dce4ef;border-radius:16px;padding:28px;box-shadow:0 12px 32px #193b6410}
+    h1{margin:0 0 8px;font-size:1.55rem}.muted{color:#52627a;line-height:1.55}.status{padding:12px 14px;border-radius:10px;background:#edf8f1;color:#17613a;margin:18px 0}.error{background:#fff2f0;color:#8b2418}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0}.panel{border:1px solid #e2e8f0;border-radius:12px;padding:16px}.panel h2{font-size:1rem;margin:0 0 12px}.counts{display:grid;grid-template-columns:1fr auto;gap:7px;font-size:.92rem}.counts span:nth-child(even){font-variant-numeric:tabular-nums;font-weight:650}
+    .notice{border-left:4px solid #e9a22a;background:#fff8e8;padding:12px 14px;color:#62430d;line-height:1.5}.button{border:0;border-radius:9px;background:#155eef;color:white;font-size:1rem;font-weight:650;padding:12px 18px;cursor:pointer}.button:disabled{background:#8995a8;cursor:not-allowed}.result{padding:12px;background:#eff6ff;color:#164aa0;border-radius:9px;margin:16px 0}
+    @media(max-width:600px){.grid{grid-template-columns:1fr}.card{padding:20px}}
+  </style>
+</head>
+<body>
+<main class="card">
+  <h1>Migrasi data JSON contoh ke MongoDB Atlas</h1>
+  <p class="muted">Halaman operator sementara. Tidak memerlukan login. GET hanya memeriksa koneksi dan menampilkan jumlah dokumen; tombol di bawah menginisialisasi state JSON bila koleksi Atlas masih kosong.</p>
+  {% if error %}<div class="status error">{{ error }}</div>{% else %}<div class="status">Koneksi Atlas berhasil · database <strong>{{ database_name }}</strong> · koleksi <strong>application_state</strong></div>{% endif %}
+  {% if result %}<div class="result" role="status">{{ result }}</div>{% endif %}
+  <div class="grid">
+    <section class="panel"><h2>Sumber JSON</h2><p class="muted">{{ source_name or 'Tidak tersedia' }}</p><div class="counts">{% for key, value in source_counts.items() %}<span>{{ key.replace('_',' ') }}</span><span>{{ value }}</span>{% endfor %}</div></section>
+    <section class="panel"><h2>State Atlas saat ini</h2><p class="muted">{% if target_exists %}Dokumen sudah ada; data yang ada tidak akan ditimpa.{% else %}Belum ada dokumen. Migrasi akan membuat satu dokumen aplikasi dari sumber JSON di atas.{% endif %}</p><div class="counts">{% for key, value in target_counts.items() %}<span>{{ key.replace('_',' ') }}</span><span>{{ value }}</span>{% endfor %}</div></section>
+  </div>
+  <div class="notice"><strong>Perilaku aman:</strong> migrasi hanya membuat state bila belum ada. Tidak menghapus, mengganti, atau menggabungkan dokumen Atlas yang sudah ada. Mengunjungi ulang halaman tidak menggandakan data. Ini memindahkan JSON aplikasi legacy; bukan migrasi tabel SQLAlchemy atau cutover database relasional.</div>
+  <form method="post" action="{{ url_for('develop_db_migrate') }}" style="margin-top:22px">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+    <button class="button" type="submit" {% if not connected or target_exists %}disabled{% endif %}>Migrasikan JSON ke Atlas</button>
+  </form>
+</main>
+</body>
+</html>

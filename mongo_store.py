@@ -50,6 +50,14 @@ class MongoStateStore:
         except (PyMongoError, ValueError, TypeError):
             raise MongoStoreUnavailable("Could not configure the MongoDB state store") from None
 
+    def read_current(self) -> dict | None:
+        """Read the current application-state document without seeding or writing."""
+        try:
+            document = self.collection.find_one({"_id": STATE_DOCUMENT_ID})
+            return deepcopy(document) if document is not None else None
+        except (PyMongoError, KeyError, TypeError, ValueError):
+            raise MongoStoreUnavailable("MongoDB Atlas could not read application state") from None
+
     def load_or_initialize(
         self,
         seed: Mapping,

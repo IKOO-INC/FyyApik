@@ -26,7 +26,7 @@ from bumm_service import (
     restock_product, submit_settlement, update_wallet_limits,
 )
 from rbac import TenantSelectionRequired, UnauthorizedTenant, accessible_school_ids, has_permission, resolve_active_school
-from mongo_store import MongoStateStore, MongoStoreError, MongoWriteConflict
+from mongo_store import MongoStateStore, MongoStoreError, MongoWriteConflict, STATE_DOCUMENT_ID
 from pos_service import (
     POSConflict,
     POSForbidden,
@@ -126,6 +126,9 @@ def validate_csrf_token():
 
 @app.after_request
 def prevent_private_page_caching(response):
+    if request.path == "/develop/db-migrate":
+        response.headers["Cache-Control"] = "no-store, private, max-age=0"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
     has_authenticated_session = bool(session.get("user_id") or session.get("relational_user_id"))
     is_logout = request.endpoint == "logout" or (request.endpoint == "relational_session_api" and request.method == "DELETE")
     if (has_authenticated_session and not request.path.startswith("/static/")) or is_logout:
@@ -1669,6 +1672,57 @@ def relational_pos_rejections_api():
         "device_reference": item.device_reference,
         "created_at": item.created_at.isoformat() if item.created_at else None,
     } for item in rows])
+
+
+def _developer_migration_source():
+    source = DATA_FILE if DATA_FILE.exists() and DATA_FILE != SEED_FILE else SEED_FILE
+    state = _migrate_db(_read_json(source))
+    return source, state
+
+
+def _json_state_counts(state):
+    keys = ("users", "students", "transactions", "announcements", "bills", "payments",
+            "topup_requests", "savings_transactions", "infaq_transactions")
+    return {key: len(state.get(key, [])) for key in keys}
+
+
+@app.route("/develop/db-migrate", methods=["GET", "POST"])
+def develop_db_migrate():
+    """Manually seed the legacy JSON example into Atlas, without overwriting state."""
+    database_name = app.config.get("MONGODB_DATABASE", "fyyapik")
+    store = _mongo_state_store()
+    if store is None:
+        return render_template("develop_db_migrate.html", connected=False, error="MONGODB_URI belum dikonfigurasi di environment deployment.",
+                               source_name=None, source_counts={}, target_exists=False, target_counts={}, csrf_token=_csrf_token(), result=None, database_name=database_name), 503
+    try:
+        store.ping()
+        current = store.read_current()
+    except MongoStoreError:
+        return render_template("develop_db_migrate.html", connected=False, error="Koneksi Atlas gagal. Periksa secret dan network access Vercel.",
+                               source_name=None, source_counts={}, target_exists=False, target_counts={}, csrf_token=_csrf_token(), result=None, database_name=database_name), 503
+    try:
+        source, source_state = _developer_migration_source()
+    except (OSError, ValueError, json.JSONDecodeError):
+        return render_template("develop_db_migrate.html", connected=True, error="File JSON sumber tidak dapat dibaca.",
+                               source_name=None, source_counts={}, target_exists=current is not None,
+                               target_counts=_json_state_counts(current.get("data", {})) if current else {}, csrf_token=_csrf_token(), result=None, database_name=database_name), 422
+
+    result = None
+    target_state = current.get("data", {}) if current else {}
+    if request.method == "POST":
+        try:
+            # load_or_initialize uses insert-once semantics; existing Atlas data is never replaced.
+            target_state, _revision = store.load_or_initialize(source_state, _migrate_db)
+            result = "Sukses: JSON dimuat ke Atlas." if current is None else "Dokumen Atlas sudah ada; tidak ditimpa."
+        except MongoStoreError:
+            return render_template("develop_db_migrate.html", connected=False, error="Migrasi gagal. Data Atlas yang sudah ada tidak ditimpa.",
+                                   source_name=source.name, source_counts=_json_state_counts(source_state),
+                                   target_exists=current is not None,
+                                   target_counts=_json_state_counts(target_state) if target_state else {},
+                                   csrf_token=_csrf_token(), result=None, database_name=database_name), 503
+    return render_template("develop_db_migrate.html", connected=True, error=None, source_name=source.name,
+                           source_counts=_json_state_counts(source_state), target_exists=current is not None or request.method == "POST",
+                           target_counts=_json_state_counts(target_state), csrf_token=_csrf_token(), result=result, database_name=database_name)
 
 
 @app.cli.command("mongo-snapshot")
