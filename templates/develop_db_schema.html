@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MongoDB schema setup · FyyApik</title>
+  <style>
+    :root{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;background:#f4f7fb;color:#152238}body{margin:0;padding:30px 16px}.card{max-width:920px;margin:auto;background:#fff;border:1px solid #dce4ef;border-radius:16px;padding:26px;box-shadow:0 12px 32px #193b6410}h1{font-size:1.55rem;margin:0 0 8px}.muted{color:#52627a;line-height:1.5}.status{padding:12px 14px;border-radius:10px;background:#edf8f1;color:#17613a;margin:16px 0}.error{background:#fff2f0;color:#8b2418}.warn{border-left:4px solid #e9a22a;background:#fff8e8;padding:12px 14px;color:#62430d;line-height:1.5;margin:16px 0}.table-wrap{overflow:auto;border:1px solid #e2e8f0;border-radius:10px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #e8edf4;font-size:.9rem}th{background:#f8fafc}.button{border:0;border-radius:9px;background:#155eef;color:white;font-size:1rem;font-weight:650;padding:12px 18px;cursor:pointer}.button:disabled{background:#8995a8;cursor:not-allowed}.result{padding:14px;background:#eff6ff;color:#164aa0;border-radius:9px;margin:16px 0}code{background:#eef2f7;border-radius:4px;padding:2px 5px}
+  </style>
+</head>
+<body><main class="card">
+  <h1>Skema MongoDB Atlas</h1>
+  <p class="muted">Membuat collection, JSON Schema validator, dan index awal dari model domain yang ada. Tidak perlu login; GET hanya preview, perubahan hanya saat tombol ditekan.</p>
+  {% if error %}<div class="status error">{{ error }}</div>{% else %}<div class="status">Ping Atlas berhasil · database <strong>{{ database_name }}</strong></div>{% endif %}
+  {% if result %}<div class="result">Skema selesai: {{ result.created_collections|length }} collection baru, {{ result.existing_collections_preserved|length }} collection yang sudah ada dipertahankan, {{ result.indexes_ensured|length }} index dipastikan ada.</div>{% endif %}
+  <div class="warn"><strong>Non-destruktif:</strong> collection yang ada—termasuk <code>application_state</code>—tidak dihapus atau dikosongkan. Collection baru dibuat dengan validator dan index. Ini menyiapkan skema Mongo; belum mengalihkan service SQLAlchemy atau menyalin tabel SQL.</div>
+  <p><strong>{{ plans|length }}</strong> collection direncanakan · <strong>{{ existing|length }}</strong> sudah ada</p>
+  <div class="table-wrap"><table><thead><tr><th>Collection</th><th>Required fields</th><th>Index</th><th>Status</th></tr></thead><tbody>
+    {% for plan in plans %}<tr><td><code>{{ plan.name }}</code></td><td>{{ plan.validator['$jsonSchema'].required|join(', ') or '—' }}</td><td>{{ plan.indexes|length }}</td><td>{% if plan.name in existing %}sudah ada / dijaga{% else %}akan dibuat{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <form method="post" action="{{ url_for('develop_db_schema') }}" style="margin-top:20px"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button class="button" type="submit" {% if not connected %}disabled{% endif %}>Buat / pastikan skema MongoDB</button></form>
+  <p class="muted" style="margin-top:18px"><a href="{{ url_for('develop_db_migrate') }}">Lihat migrasi state JSON</a></p>
+</main></body></html>

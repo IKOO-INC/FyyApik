@@ -126,7 +126,7 @@ def validate_csrf_token():
 
 @app.after_request
 def prevent_private_page_caching(response):
-    if request.path == "/develop/db-migrate":
+    if request.path in {"/develop/db-migrate", "/develop/db-schema"}:
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
     has_authenticated_session = bool(session.get("user_id") or session.get("relational_user_id"))
@@ -1723,6 +1723,38 @@ def develop_db_migrate():
     return render_template("develop_db_migrate.html", connected=True, error=None, source_name=source.name,
                            source_counts=_json_state_counts(source_state), target_exists=current is not None or request.method == "POST",
                            target_counts=_json_state_counts(target_state), csrf_token=_csrf_token(), result=result, database_name=database_name)
+
+
+@app.route("/develop/db-schema", methods=["GET", "POST"])
+def develop_db_schema():
+    """Preview/create initial Mongo collections and indexes for the current domain schema."""
+    from mongo_schema import ensure_schema, plan_collections
+
+    database_name = app.config.get("MONGODB_DATABASE", "fyyapik")
+    store = _mongo_state_store()
+    if store is None:
+        return render_template("develop_db_schema.html", connected=False, error="MONGODB_URI belum dikonfigurasi di environment deployment.",
+                               database_name=database_name, plans=[], existing=[], result=None, csrf_token=_csrf_token()), 503
+    try:
+        store.ping()
+        database = store.client[database_name]
+        existing = sorted(database.list_collection_names())
+    except Exception:
+        return render_template("develop_db_schema.html", connected=False, error="Koneksi Atlas gagal. Periksa konfigurasi Vercel/Atlas.",
+                               database_name=database_name, plans=[], existing=[], result=None, csrf_token=_csrf_token()), 503
+
+    plans = plan_collections(db.metadata)
+    result = None
+    if request.method == "POST":
+        try:
+            result = ensure_schema(database, db.metadata)
+        except Exception:
+            return render_template("develop_db_schema.html", connected=True, error="Pembuatan skema gagal. Koleksi/data yang sudah ada tidak dihapus.",
+                                   database_name=database_name, plans=plans, existing=existing,
+                                   result=None, csrf_token=_csrf_token()), 503
+        existing = sorted(database.list_collection_names())
+    return render_template("develop_db_schema.html", connected=True, error=None, database_name=database_name,
+                           plans=plans, existing=existing, result=result, csrf_token=_csrf_token())
 
 
 @app.cli.command("mongo-snapshot")
