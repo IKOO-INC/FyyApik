@@ -118,6 +118,17 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(css.status_code, 200)
         self.assertIn("text/css", css.content_type)
         css.close()
+
+        # Vercel's backend framework can route by rewritten destination path;
+        # the suffix must still restore the original Flask route.
+        suffix_home = client.get("/api/index/__path__/")
+        self.assertEqual(suffix_home.status_code, 200)
+        self.assertIn(b"PORTAL SISWA / NASABAH", suffix_home.data)
+        suffix_css = client.get("/api/index/__path__/static/portal.css")
+        self.assertEqual(suffix_css.status_code, 200)
+        self.assertIn("text/css", suffix_css.content_type)
+        suffix_css.close()
+
         # Direct hits without the Vercel original-path marker are invalid.
         # Never silently render the same dashboard for an unknown destination.
         fallback = client.get("/api/index")
@@ -152,15 +163,15 @@ class PortalTests(unittest.TestCase):
         }
         for path, marker in routes.items():
             with self.subTest(path=path):
-                encoded_path = path.replace("/", "%2F")
-                response = client.get(f"/api/index?fyyapik_path={encoded_path}")
+                rewritten_path = "/api/index/__path__" + path
+                response = client.get(rewritten_path)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(marker, response.data)
                 if path != "/siswa/dasboard":
                     self.assertNotIn(b"Dashboard Siswa / Nasabah", response.data)
 
         tabbed = client.get(
-            "/api/index?fyyapik_path=%2Fsiswa%2Fwallet&tab=transaksi"
+            "/api/index/__path__/siswa/wallet?tab=transaksi"
         )
         self.assertEqual(tabbed.status_code, 200)
         self.assertIn(b"Riwayat transaksi", tabbed.data)
