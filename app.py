@@ -137,7 +137,7 @@ def validate_csrf_token():
 
 @app.after_request
 def prevent_private_page_caching(response):
-    if request.path in {"/develop/db-migrate", "/develop/db-schema"}:
+    if request.path in {"/develop/db-migrate", "/develop/db-schema", "/develop/db-seed"}:
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
     has_authenticated_session = bool(session.get("user_id") or session.get("relational_user_id"))
@@ -1768,6 +1768,62 @@ def develop_db_schema():
         existing = sorted(database.list_collection_names())
     return render_template("develop_db_schema.html", connected=True, error=None, database_name=database_name,
                            plans=plans, existing=existing, result=result, csrf_token=_csrf_token())
+
+
+@app.route("/develop/db-seed", methods=["GET", "POST"])
+def develop_db_seed():
+    """Preview/fill empty Mongo domain collections with deterministic development fixtures."""
+    from mongo_schema import ensure_schema
+    from mongo_seed import seed_empty_collections
+
+    database_name = app.config.get("MONGODB_DATABASE", "fyyapik")
+    store = _mongo_state_store()
+    if store is None:
+        return render_template(
+            "develop_db_seed.html", connected=False,
+            error="MONGODB_URI belum dikonfigurasi di environment deployment.",
+            database_name=database_name, collections=[], empty_count=0,
+            collection_count=0, csrf_token=_csrf_token(), result=None,
+        ), 503
+
+    try:
+        store.ping()
+        database = store.client[database_name]
+        # The legacy app's actual login records live in application_state.users.
+        # Initialize that state from the checked-in demo fixture only if absent;
+        # load_or_initialize keeps an existing Atlas state document untouched.
+        state_doc = database["application_state"].find_one({"_id": STATE_DOCUMENT_ID})
+        state = _migrate_db(_read_json(SEED_FILE))
+        result = None
+        if request.method == "POST":
+            ensure_schema(database, db.metadata)
+            store.load_or_initialize(state, _migrate_db)
+            result = seed_empty_collections(database, db.metadata)
+            # Include application_state in the result; it is an independent
+            # collection and must also contain the real login fixture.
+            result["seeded_count"] += int(state_doc is None)
+            if state_doc is not None:
+                result["preserved_count"] += 1
+
+        collection_names = sorted(table.name for table in db.metadata.sorted_tables if table.name != "alembic_version")
+        collection_names.append("application_state")
+        collections = []
+        for name in collection_names:
+            document = database[name].find_one({})
+            collections.append({"name": name, "empty": document is None})
+        return render_template(
+            "develop_db_seed.html", connected=True, error=None,
+            database_name=database_name, collections=collections,
+            empty_count=sum(item["empty"] for item in collections),
+            collection_count=len(collections), csrf_token=_csrf_token(), result=result,
+        )
+    except Exception:
+        return render_template(
+            "develop_db_seed.html", connected=False,
+            error="Seed gagal. Periksa koneksi Atlas dan konfigurasi collection; data yang sudah ada tidak ditimpa.",
+            database_name=database_name, collections=[], empty_count=0,
+            collection_count=0, csrf_token=_csrf_token(), result=None,
+        ), 503
 
 
 @app.cli.command("mongo-snapshot")
