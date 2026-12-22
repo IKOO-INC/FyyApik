@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block title %}Ajukan Isi Saldo · FyyApik{% endblock %}
+{% block breadcrumb %}Dompet / Isi saldo{% endblock %}
+{% block content %}
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}<div class="prototype-notice {{ 'notice-error' if category == 'error' else '' }}"><i class="fa-solid {{ 'fa-circle-exclamation' if category == 'error' else 'fa-circle-check' }}"></i>{{ message }}</div>{% endfor %}
+{% endwith %}
+<div class="page-heading d-flex flex-wrap align-items-end justify-content-between gap-3">
+  <div><span class="page-kicker"><i class="fa-solid fa-wallet"></i> DOMPET SISWA</span><h1>Ajukan isi saldo</h1><p>Permintaan Anda akan tercatat dan dapat dipantau sampai diverifikasi oleh admin sekolah.</p></div>
+  <a class="btn btn-sm btn-outline-secondary" href="/siswa/wallet"><i class="fa-solid fa-arrow-left me-1"></i> Kembali ke dompet</a>
+</div>
+<div class="row g-3 justify-content-center">
+  <div class="col-12 col-xl-7">
+    <section class="surface-card h-100">
+      <div class="prototype-notice mt-0"><i class="fa-solid fa-circle-info"></i> Nominal Rp 15.000–Rp 5.000.000. Pengajuan tidak langsung menambah saldo; kirim dana hanya sesuai instruksi resmi sekolah.</div>
+      <div class="d-flex justify-content-between align-items-end gap-3 mt-4"><div><small class="text-muted">Saldo saat ini</small><h2 class="mb-0">{{ student.balance|rupiah }}</h2></div><span class="status-pill status-success">{{ student.status|upper }}</span></div>
+      <h2 class="mt-4">Pilih nominal pengajuan</h2>
+      <div class="row g-2 my-3">{% for amount in [15000,20000,25000,50000,100000,200000] %}<div class="col-6 col-md-4"><button type="button" class="btn btn-outline-success w-100 topup-preset" data-amount="{{ amount }}">{{ amount|rupiah }}</button></div>{% endfor %}</div>
+      <form method="post" action="/siswa/wallet/top_up" class="topup-request-form">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+        <label class="form-label" for="topupAmount">Nominal lain</label>
+        <div class="input-group"><span class="input-group-text">Rp</span><input class="form-control" id="topupAmount" name="amount" type="number" min="15000" max="5000000" step="1000" inputmode="numeric" required></div>
+        <div class="form-help mt-2">Minimum Rp 15.000 · Maksimum Rp 5.000.000</div>
+        <button class="btn btn-success w-100 mt-3" type="submit"><i class="fa-solid fa-paper-plane me-1"></i> Kirim pengajuan</button>
+      </form>
+    </section>
+  </div>
+  <div class="col-12 col-xl-5">
+    <section class="surface-card h-100">
+      <div class="surface-header"><div><h2>Status pengajuan</h2><p>Perubahan saldo hanya terjadi setelah admin menyetujui.</p></div><span class="status-pill status-pending">{{ topup_requests|selectattr('status','equalto','Menunggu Verifikasi')|list|length }} menunggu</span></div>
+      <div class="d-grid gap-2">
+      {% for item in topup_requests[:10] %}
+        <article class="d-flex justify-content-between align-items-center gap-3 p-3 border rounded-3">
+          <div class="min-w-0"><strong class="d-block text-truncate">{{ item.id }}</strong><small class="text-muted">{{ item.created_at[:16].replace('T',' ') }}</small></div>
+          <div class="text-end flex-shrink-0"><strong class="d-block">{{ item.amount|rupiah }}</strong><span class="status-pill {{ 'status-pending' if item.status == 'Menunggu Verifikasi' else 'status-success' if item.status == 'Disetujui' else 'status-failed' }}">{{ item.status }}</span></div>
+        </article>
+      {% else %}<div class="text-center text-muted py-5"><i class="fa-regular fa-rectangle-list fa-2x mb-2"></i><p class="mb-0">Belum ada pengajuan isi saldo.</p></div>{% endfor %}
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>document.querySelectorAll('.topup-preset').forEach(button=>button.addEventListener('click',()=>{document.getElementById('topupAmount').value=button.dataset.amount;document.querySelectorAll('.topup-preset').forEach(item=>item.classList.remove('active'));button.classList.add('active')}));</script>
+{% endblock %}

@@ -405,7 +405,8 @@ def _render_nasabah_page(view, **extra):
         "payments": sorted((item for item in db.get("payments", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True),
     }
     context.update(extra)
-    return render_template("user_dashboard.html", **context)
+    templates = {"topup": "student/topup.html", "bills": "student/bills.html"}
+    return render_template(templates.get(view, "user_dashboard.html"), **context)
 
 
 @app.route("/user")
@@ -459,23 +460,27 @@ def student_top_up():
     return _render_nasabah_page("topup")
 
 
+def _render_student_bill_list(category):
+    db, student, _, bills, _ = _nasabah_context()
+    visible_bills = [bill for bill in bills if bill["category"] == category]
+    cart_ids = session.get("bill_cart", [])
+    cart = [bill for bill in bills if bill["id"] in cart_ids and bill["paid_amount"] < bill["amount"]]
+    return _render_nasabah_page("bills", bills=visible_bills, category=category, cart=cart, cart_total=sum(b["amount"]-b["paid_amount"] for b in cart), bill_count=len(visible_bills))
+
+
 @app.route("/siswa/spp")
 @login_required("nasabah")
 def student_spp():
-    return redirect(url_for("student_bills", jenis="bulanan"))
+    return _render_student_bill_list("bulanan")
 
 
 @app.route("/siswa/daftar-tagihan")
 @login_required("nasabah")
 def student_bills():
-    db, student, _, bills, _ = _nasabah_context()
     category = request.args.get("jenis", "non-bulanan")
     if category not in ("non-bulanan", "bulanan"):
         category = "non-bulanan"
-    visible_bills = [bill for bill in bills if bill["category"] == category]
-    cart_ids = session.get("bill_cart", [])
-    cart = [bill for bill in bills if bill["id"] in cart_ids and bill["paid_amount"] < bill["amount"]]
-    return _render_nasabah_page("bills", bills=visible_bills, category=category, cart=cart, cart_total=sum(b["amount"]-b["paid_amount"] for b in cart))
+    return _render_student_bill_list(category)
 
 
 @app.route("/siswa/cart/add/<bill_id>", methods=["POST"])

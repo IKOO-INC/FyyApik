@@ -1,4 +1,35 @@
-{% extends 'student/base.html' %}
-{% set active = 'bills' %}{% block title %}Daftar Tagihan · FyyApik{% endblock %}{% block page_title %}Daftar Tagihan{% endblock %}
-{% block content %}<div class="content-narrow bills-content"><div class="bill-category-tabs"><a class="{{ 'selected' if category == 'non-bulanan' else '' }}" href="/siswa/daftar-tagihan?jenis=non-bulanan">Non Bulanan</a><a class="{{ 'selected' if category == 'bulanan' else '' }}" href="/siswa/daftar-tagihan?jenis=bulanan">Bulanan</a></div><div class="bills-list">{% for bill in bills %}{% set remaining = bill.amount - bill.paid_amount %}<article class="bill-card student-card"><header><div><span class="bill-status {{ 'paid' if remaining == 0 else '' }}">{{ 'LUNAS' if remaining == 0 else 'BELUM LUNAS' }}</span><small>{{ bill.school_year }}</small></div><b>Rp {{ remaining|rupiah|replace('Rp ', '') }}</b></header><h3>{{ bill.title }}</h3><div class="bill-progress-line"><span>Dibayar {{ bill.paid_amount|rupiah }}</span><span>Total {{ bill.amount|rupiah }}</span></div>{% if remaining > 0 %}<form method="post" action="/siswa/cart/add/{{ bill.id }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button type="submit" class="bill-add-button"><i class="fa-solid fa-cart-plus"></i> Tambah ke keranjang</button></form>{% endif %}</article>{% else %}<p class="empty-note">Belum ada tagihan pada kategori ini.</p>{% endfor %}</div>
-<section class="cart-panel student-card"><div class="section-heading-row"><div><h2>Keranjang Tagihan</h2><small>{{ cart|length }} tagihan dipilih</small></div><i class="fa-solid fa-cart-shopping"></i></div>{% for bill in cart %}<div class="cart-item"><span>{{ bill.title }}</span><b>{{ (bill.amount-bill.paid_amount)|rupiah }}</b><form action="/siswa/cart/remove/{{ bill.id }}" method="post"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button aria-label="Hapus">×</button></form></div>{% else %}<p class="empty-note">Pilih tagihan untuk dimasukkan ke keranjang.</p>{% endfor %}<div class="cart-total"><span>Total pembayaran</span><b>{{ cart_total|rupiah }}</b></div><form method="post" action="/siswa/checkout"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button class="green-button" type="submit" {% if not cart %}disabled{% endif %}>Bayar dari Dompet</button></form></section></div>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}{{ 'Tagihan SPP Bulanan' if category == 'bulanan' else 'Tagihan lainnya' }} · FyyApik{% endblock %}
+{% block breadcrumb %}Keuangan / SPP & tagihan{% endblock %}
+{% block content %}
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category_name, message in messages %}<div class="prototype-notice {{ 'notice-error' if category_name == 'error' else '' }}"><i class="fa-solid {{ 'fa-circle-exclamation' if category_name == 'error' else 'fa-circle-check' }}"></i>{{ message }}</div>{% endfor %}
+{% endwith %}
+<div class="page-heading d-flex flex-wrap align-items-end justify-content-between gap-3">
+  <div><span class="page-kicker"><i class="fa-solid fa-file-invoice-dollar"></i> KEUANGAN SISWA</span><h1>{{ 'Tagihan SPP Bulanan' if category == 'bulanan' else 'Tagihan lainnya' }}</h1><p>{{ bill_count }} tagihan ditemukan · pembayaran akan tercatat di riwayat.</p></div>
+  <div class="text-end"><small class="text-muted d-block">Saldo dompet</small><strong class="fs-5">{{ student.balance|rupiah }}</strong></div>
+</div>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+  <div class="btn-group" role="group" aria-label="Filter jenis tagihan"><a class="btn {{ 'btn-primary' if category == 'bulanan' else 'btn-outline-secondary' }}" href="/siswa/spp">SPP / Bulanan</a><a class="btn {{ 'btn-primary' if category == 'non-bulanan' else 'btn-outline-secondary' }}" href="/siswa/daftar-tagihan?jenis=non-bulanan">Tagihan lainnya</a></div>
+  <span class="small text-muted"><i class="fa-solid fa-lock me-1"></i>Tagihan hanya menampilkan data akun Anda</span>
+</div>
+<div class="row g-3 align-items-start">
+  <div class="col-12 col-xl-7"><div class="d-grid gap-3">
+    {% for bill in bills %}{% set remaining = bill.amount - bill.paid_amount %}
+      <article class="surface-card bill-card">
+        <div class="d-flex justify-content-between align-items-start gap-3"><div><span class="status-pill {{ 'status-success' if remaining == 0 else 'status-pending' }}">{{ 'Lunas' if remaining == 0 else 'Belum lunas' }}</span><small class="d-block text-muted mt-2">Tahun ajaran {{ bill.school_year }}</small></div><div class="text-end"><small class="text-muted d-block">Sisa tagihan</small><strong class="fs-5">{{ remaining|rupiah }}</strong></div></div>
+        <h2 class="mt-3">{{ bill.title }}</h2>
+        <div class="d-flex flex-wrap justify-content-between gap-2 text-muted small"><span>Sudah dibayar: {{ bill.paid_amount|rupiah }}</span><span>Total: {{ bill.amount|rupiah }}</span></div>
+        {% if remaining > 0 %}<div class="d-flex flex-wrap gap-2 mt-3"><form method="post" action="/siswa/cart/add/{{ bill.id }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button class="btn btn-sm btn-outline-success" type="submit"><i class="fa-solid fa-cart-plus me-1"></i> Tambah ke keranjang</button></form>{% if bill.get('installment_allowed') %}<a class="btn btn-sm btn-outline-secondary" href="/siswa/angsuran"><i class="fa-solid fa-money-bill-transfer me-1"></i> Opsi angsuran</a>{% endif %}</div>{% endif %}
+      </article>
+    {% else %}<section class="surface-card text-center py-5"><span class="quick-icon quick-green mx-auto"><i class="fa-solid fa-circle-check"></i></span><h2>Tidak ada tagihan di kategori ini</h2><p class="text-muted mb-0">Jika sekolah menerbitkan tagihan baru, item akan muncul di halaman ini.</p></section>{% endfor %}
+  </div></div>
+  <div class="col-12 col-xl-5"><section class="surface-card sticky-xl-top" style="top:88px">
+    <div class="surface-header"><div><h2>Keranjang pembayaran</h2><p>{{ cart|length }} tagihan dipilih</p></div><span class="quick-icon quick-orange mb-0"><i class="fa-solid fa-basket-shopping"></i></span></div>
+    {% for bill in cart %}<div class="d-flex justify-content-between align-items-start gap-2 py-3 border-bottom"><div><strong class="d-block">{{ bill.title }}</strong><small class="text-muted">Sisa {{ (bill.amount-bill.paid_amount)|rupiah }}</small></div><form method="post" action="/siswa/cart/remove/{{ bill.id }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button class="btn btn-sm btn-outline-danger" type="submit" aria-label="Hapus {{ bill.title }}"><i class="fa-solid fa-xmark"></i></button></form></div>{% else %}<p class="text-muted py-3 mb-0">Pilih tagihan yang ingin dibayar terlebih dahulu.</p>{% endfor %}
+    <div class="d-flex justify-content-between align-items-center py-3"><strong>Total pembayaran</strong><strong class="fs-5">{{ cart_total|rupiah }}</strong></div>
+    <form method="post" action="/siswa/checkout"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button class="btn btn-success w-100" type="submit" {% if not cart %}disabled{% endif %}><i class="fa-solid fa-wallet me-1"></i> Bayar dari dompet</button></form>
+    <p class="form-help mt-3 mb-0">Pembayaran divalidasi terhadap saldo saat diproses. Riwayat akan diperbarui setelah transaksi berhasil.</p>
+  </section></div>
+</div>
+{% endblock %}
