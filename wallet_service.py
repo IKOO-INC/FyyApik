@@ -83,6 +83,7 @@ def initialize_school_ledger(school_id: str) -> None:
         baseline = (
             ("1000", "Kas sekolah", "asset"),
             ("2100", "Liabilitas saldo siswa", "liability"),
+            ("2300", "Utang penjualan merchant", "liability"),
         )
         for code, name, account_type in baseline:
             if code not in existing:

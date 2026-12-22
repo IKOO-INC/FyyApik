@@ -75,6 +75,7 @@ class School(TimestampMixin, db.Model):
     __table_args__ = (
         CheckConstraint("status IN ('active', 'suspended', 'pending')", name="ck_schools_status"),
         CheckConstraint("length(currency) = 3", name="ck_schools_currency_length"),
+        UniqueConstraint("organization_id", "id", name="uq_schools_organization_id"),
         Index("ix_schools_organization_id", "organization_id"),
     )
 
@@ -261,10 +262,11 @@ class Wallet(TimestampMixin, db.Model):
     status = db.Column(db.String(20), nullable=False, default="active")
     daily_limit_minor = db.Column(db.BigInteger, nullable=False, default=0)
     weekly_limit_minor = db.Column(db.BigInteger, nullable=False, default=0)
+    per_transaction_limit_minor = db.Column(db.BigInteger, nullable=False, default=0)
 
     student = db.relationship("Student", back_populates="wallet")
 
-    @validates("balance_minor", "daily_limit_minor", "weekly_limit_minor")
+    @validates("balance_minor", "daily_limit_minor", "weekly_limit_minor", "per_transaction_limit_minor")
     def validate_wallet_units(self, key, value):
         return integer_units(value, minimum=0)
 
@@ -273,8 +275,8 @@ class Wallet(TimestampMixin, db.Model):
         UniqueConstraint("school_id", "id", name="uq_wallets_school_id"),
         UniqueConstraint("school_id", "student_id", name="uq_wallets_school_student"),
         CheckConstraint("balance_minor >= 0", name="ck_wallets_balance_nonnegative"),
-        CheckConstraint("daily_limit_minor >= 0 AND weekly_limit_minor >= 0", name="ck_wallets_limits_nonnegative"),
-        CheckConstraint("status IN ('active', 'suspended', 'blocked', 'closed')", name="ck_wallets_status"),
+        CheckConstraint("daily_limit_minor >= 0 AND weekly_limit_minor >= 0 AND per_transaction_limit_minor >= 0", name="ck_wallets_limits_nonnegative"),
+        CheckConstraint("status IN ('active', 'frozen', 'suspended', 'blocked', 'closed')", name="ck_wallets_status"),
         CheckConstraint("length(currency) = 3", name="ck_wallets_currency_length"),
     )
 
@@ -417,6 +419,184 @@ class TopUpRequest(TimestampMixin, db.Model):
         return integer_units(value, minimum=1)
 
 
+class BusinessUnit(TimestampMixin, db.Model):
+    """A foundation-owned merchant operating for students at one institution."""
+    __tablename__ = "business_units"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    organization_id = db.Column(db.String(36), nullable=False)
+    school_id = db.Column(db.String(36), nullable=False)
+    name = db.Column(db.String(180), nullable=False)
+    slug = db.Column(db.String(80), nullable=False)
+    category = db.Column(db.String(64), nullable=False, default="canteen")
+    pos_mode = db.Column(db.String(20), nullable=False, default="canteen")
+    status = db.Column(db.String(20), nullable=False, default="active")
+
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id", "school_id"], ["schools.organization_id", "schools.id"], ondelete="RESTRICT", name="fk_business_units_tenant_school"),
+        UniqueConstraint("school_id", "id", name="uq_business_units_school_id"),
+        UniqueConstraint("school_id", "slug", name="uq_business_units_school_slug"),
+        CheckConstraint("pos_mode IN ('retail', 'canteen')", name="ck_business_units_pos_mode"),
+        CheckConstraint("status IN ('active', 'inactive', 'suspended')", name="ck_business_units_status"),
+        Index("ix_business_units_org_status", "organization_id", "status"),
+    )
+
+
+class BusinessUnitMembership(TimestampMixin, db.Model):
+    __tablename__ = "business_unit_memberships"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    business_unit_id = db.Column(db.String(36), nullable=False)
+    user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    role = db.Column(db.String(24), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="active")
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "business_unit_id"], ["business_units.school_id", "business_units.id"], ondelete="RESTRICT", name="fk_bumm_memberships_tenant_unit"),
+        UniqueConstraint("school_id", "business_unit_id", "user_id", name="uq_bumm_memberships_unit_user"),
+        CheckConstraint("role IN ('admin', 'manager', 'cashier', 'inventory_staff')", name="ck_bumm_memberships_role"),
+        CheckConstraint("status IN ('active', 'suspended')", name="ck_bumm_memberships_status"),
+        Index("ix_bumm_memberships_user_school", "user_id", "school_id", "status"),
+    )
+
+
+class Product(TimestampMixin, db.Model):
+    __tablename__ = "products"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    business_unit_id = db.Column(db.String(36), nullable=False)
+    sku = db.Column(db.String(64), nullable=False)
+    barcode = db.Column(db.String(96), nullable=True)
+    name = db.Column(db.String(180), nullable=False)
+    unit_price_minor = db.Column(db.BigInteger, nullable=False)
+    stock_quantity = db.Column(db.BigInteger, nullable=False, default=0)
+    status = db.Column(db.String(20), nullable=False, default="active")
+
+    @validates("unit_price_minor")
+    def validate_product_price(self, key, value):
+        return integer_units(value, minimum=1)
+
+    @validates("stock_quantity")
+    def validate_product_stock(self, key, value):
+        return integer_units(value, minimum=0)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "business_unit_id"], ["business_units.school_id", "business_units.id"], ondelete="RESTRICT", name="fk_products_tenant_unit"),
+        UniqueConstraint("school_id", "business_unit_id", "id", name="uq_products_tenant_unit_id"),
+        UniqueConstraint("school_id", "business_unit_id", "sku", name="uq_products_unit_sku"),
+        UniqueConstraint("school_id", "business_unit_id", "barcode", name="uq_products_unit_barcode"),
+        CheckConstraint("unit_price_minor > 0 AND stock_quantity >= 0", name="ck_products_price_stock"),
+        CheckConstraint("status IN ('active', 'inactive')", name="ck_products_status"),
+        Index("ix_products_unit_name", "school_id", "business_unit_id", "name"),
+    )
+
+
+class SalesTransaction(TimestampMixin, db.Model):
+    __tablename__ = "sales_transactions"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    business_unit_id = db.Column(db.String(36), nullable=False)
+    wallet_id = db.Column(db.String(36), nullable=False)
+    wallet_transaction_id = db.Column(db.String(36), nullable=False)
+    reference = db.Column(db.String(80), nullable=False)
+    idempotency_key = db.Column(db.String(120), nullable=False)
+    pos_mode = db.Column(db.String(20), nullable=False)
+    amount_minor = db.Column(db.BigInteger, nullable=False)
+    cashier_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="posted")
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "business_unit_id"], ["business_units.school_id", "business_units.id"], ondelete="RESTRICT", name="fk_sales_tenant_unit"),
+        ForeignKeyConstraint(["school_id", "wallet_id"], ["wallets.school_id", "wallets.id"], ondelete="RESTRICT", name="fk_sales_tenant_wallet"),
+        ForeignKeyConstraint(["school_id", "wallet_transaction_id"], ["wallet_transactions.school_id", "wallet_transactions.id"], ondelete="RESTRICT", name="fk_sales_tenant_wallet_transaction"),
+        UniqueConstraint("school_id", "id", name="uq_sales_school_id"),
+        UniqueConstraint("school_id", "business_unit_id", "reference", name="uq_sales_unit_reference"),
+        UniqueConstraint("school_id", "business_unit_id", "idempotency_key", name="uq_sales_unit_idempotency"),
+        CheckConstraint("pos_mode IN ('retail', 'canteen')", name="ck_sales_pos_mode"),
+        CheckConstraint("amount_minor > 0", name="ck_sales_amount_positive"),
+        CheckConstraint("status IN ('posted', 'reversed')", name="ck_sales_status"),
+        Index("ix_sales_unit_created", "school_id", "business_unit_id", "created_at"),
+    )
+
+
+class SalesItem(db.Model):
+    __tablename__ = "sales_items"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    business_unit_id = db.Column(db.String(36), nullable=False)
+    sales_transaction_id = db.Column(db.String(36), nullable=False)
+    product_id = db.Column(db.String(36), nullable=False)
+    quantity = db.Column(db.BigInteger, nullable=False)
+    unit_price_minor = db.Column(db.BigInteger, nullable=False)
+    subtotal_minor = db.Column(db.BigInteger, nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "sales_transaction_id"], ["sales_transactions.school_id", "sales_transactions.id"], ondelete="RESTRICT", name="fk_sales_items_tenant_sale"),
+        ForeignKeyConstraint(["school_id", "business_unit_id", "product_id"], ["products.school_id", "products.business_unit_id", "products.id"], ondelete="RESTRICT", name="fk_sales_items_tenant_product"),
+        CheckConstraint("quantity > 0 AND unit_price_minor > 0 AND subtotal_minor = quantity * unit_price_minor", name="ck_sales_items_amounts"),
+        Index("ix_sales_items_sale", "school_id", "sales_transaction_id"),
+    )
+
+
+class InventoryMovement(TimestampMixin, db.Model):
+    __tablename__ = "inventory_movements"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    business_unit_id = db.Column(db.String(36), nullable=False)
+    product_id = db.Column(db.String(36), nullable=False)
+    sales_transaction_id = db.Column(db.String(36), nullable=True)
+    quantity_delta = db.Column(db.BigInteger, nullable=False)
+    reason = db.Column(db.String(32), nullable=False)
+    actor_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "business_unit_id", "product_id"], ["products.school_id", "products.business_unit_id", "products.id"], ondelete="RESTRICT", name="fk_inventory_tenant_product"),
+        ForeignKeyConstraint(["school_id", "sales_transaction_id"], ["sales_transactions.school_id", "sales_transactions.id"], ondelete="RESTRICT", name="fk_inventory_tenant_sale"),
+        CheckConstraint("quantity_delta != 0", name="ck_inventory_movement_nonzero"),
+        CheckConstraint("reason IN ('sale', 'restock', 'adjustment', 'return')", name="ck_inventory_movement_reason"),
+        Index("ix_inventory_product_created", "school_id", "product_id", "created_at"),
+    )
+
+
+class PurchaseAttempt(TimestampMixin, db.Model):
+    """Audit record for authorized POS attempts and rejections; never a ledger."""
+    __tablename__ = "purchase_attempts"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    business_unit_id = db.Column(db.String(36), nullable=False)
+    wallet_id = db.Column(db.String(36), nullable=True)
+    sales_transaction_id = db.Column(db.String(36), nullable=True)
+    idempotency_key = db.Column(db.String(120), nullable=False)
+    request_fingerprint = db.Column(db.String(64), nullable=False)
+    pos_mode = db.Column(db.String(20), nullable=False)
+    amount_minor = db.Column(db.BigInteger, nullable=False)
+    status = db.Column(db.String(20), nullable=False)
+    rejection_reason = db.Column(db.String(40), nullable=True)
+    wallet_balance_minor = db.Column(db.BigInteger, nullable=True)
+    daily_remaining_minor = db.Column(db.BigInteger, nullable=True)
+    cashier_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    device_reference = db.Column(db.String(120), nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "business_unit_id"], ["business_units.school_id", "business_units.id"], ondelete="RESTRICT", name="fk_purchase_attempts_tenant_unit"),
+        ForeignKeyConstraint(["school_id", "wallet_id"], ["wallets.school_id", "wallets.id"], ondelete="RESTRICT", name="fk_purchase_attempts_tenant_wallet"),
+        ForeignKeyConstraint(["school_id", "sales_transaction_id"], ["sales_transactions.school_id", "sales_transactions.id"], ondelete="RESTRICT", name="fk_purchase_attempts_tenant_sale"),
+        UniqueConstraint("school_id", "business_unit_id", "idempotency_key", name="uq_purchase_attempts_unit_idempotency"),
+        CheckConstraint("pos_mode IN ('retail', 'canteen')", name="ck_purchase_attempts_pos_mode"),
+        CheckConstraint("amount_minor >= 0", name="ck_purchase_attempts_amount_nonnegative"),
+        CheckConstraint("status IN ('authorized', 'rejected')", name="ck_purchase_attempts_status"),
+        CheckConstraint("rejection_reason IS NULL OR rejection_reason IN ('insufficient_balance', 'daily_limit_exceeded', 'transaction_limit_exceeded', 'wallet_frozen', 'wallet_blocked', 'card_inactive', 'card_blocked', 'unauthorized_device', 'invalid_merchant', 'product_unavailable', 'insufficient_stock', 'network_error', 'other')", name="ck_purchase_attempts_reason"),
+        Index("ix_purchase_attempts_unit_status_created", "school_id", "business_unit_id", "status", "created_at"),
+        Index("ix_purchase_attempts_wallet_created", "school_id", "wallet_id", "created_at"),
+    )
+
+
 # Application-layer invariant for SQLite/test databases and immediate feedback.
 # PostgreSQL additionally installs deferred constraint triggers in a migration,
 # so direct SQL cannot commit an unbalanced posted journal.
@@ -501,3 +681,14 @@ def _validate_posted_journal_invariants(session, _flush_context, _instances):
     for request_record in session.deleted:
         if isinstance(request_record, TopUpRequest):
             raise ValueError("Top-up requests are retained for audit and cannot be deleted")
+
+
+@event.listens_for(Session, "before_flush")
+def _prevent_pos_audit_mutation(session, _flush_context, _instances):
+    immutable_records = (SalesTransaction, SalesItem, InventoryMovement, PurchaseAttempt)
+    for record in session.dirty:
+        if isinstance(record, immutable_records) and inspect(record).persistent:
+            raise ValueError("POS sales, item snapshots, inventory movements, and purchase attempts are immutable")
+    for record in session.deleted:
+        if isinstance(record, immutable_records):
+            raise ValueError("POS financial and audit records cannot be deleted")

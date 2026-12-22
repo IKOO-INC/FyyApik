@@ -14,8 +14,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from werkzeug.security import check_password_hash
 
-from database import School, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
+from database import BusinessUnit, BusinessUnitMembership, PurchaseAttempt, School, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
 from rbac import TenantSelectionRequired, UnauthorizedTenant, accessible_school_ids, has_permission, resolve_active_school
+from pos_service import (
+    POSConflict,
+    POSForbidden,
+    POSInvalidRequest,
+    POSNotFound,
+    create_purchase,
+)
 from wallet_service import (
     Conflict as WalletConflict,
     Forbidden as WalletForbidden,
@@ -44,6 +51,11 @@ elif _database_url.startswith("postgresql://") and "+" not in _database_url.spli
     _database_url = "postgresql+psycopg://" + _database_url[len("postgresql://"):]
 app.config["SQLALCHEMY_DATABASE_URI"] = _database_url
 app.config["RELATIONAL_API_ENABLED"] = os.environ.get("FYYAPIK_RELATIONAL_API_ENABLED", "").lower() in {"1", "true", "yes"}
+# Simulator payments are deliberately restricted to local/dev environments.
+app.config["POS_SIMULATOR_ENABLED"] = (
+    not _is_vercel
+    and os.environ.get("FYYAPIK_POS_SIMULATOR_ENABLED", "").lower() in {"1", "true", "yes"}
+)
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
 db.init_app(app)
@@ -854,7 +866,14 @@ def relational_wallet_api():
     return jsonify(
         school_id=school_id,
         student={"id": student.id, "student_number": student.student_number, "full_name": student.full_name},
-        wallet={"currency": wallet.currency, "balance_minor": wallet.balance_minor, "status": wallet.status},
+        wallet={
+            "currency": wallet.currency,
+            "balance_minor": wallet.balance_minor,
+            "status": wallet.status,
+            "daily_limit_minor": wallet.daily_limit_minor,
+            "weekly_limit_minor": wallet.weekly_limit_minor,
+            "per_transaction_limit_minor": wallet.per_transaction_limit_minor,
+        },
         transactions=transactions,
     )
 
@@ -952,6 +971,116 @@ def relational_admin_topup_resolve_api(request_id, action):
     except WalletWorkflowError:
         return _relational_api_error("Unable to process top-up request", 400)
     return jsonify(id=record.id, reference=record.reference, status=record.status), 200
+
+
+@app.route("/api/v1/pos/business-units", methods=["GET"])
+def relational_pos_business_units_api():
+    if not app.config.get("POS_SIMULATOR_ENABLED", False):
+        return jsonify(error="POS simulator is disabled; no RFID hardware connection is configured", simulator_enabled=False), 503
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        rows = sql_session.execute(select(BusinessUnit, BusinessUnitMembership.role).join(
+            BusinessUnitMembership,
+            (BusinessUnitMembership.school_id == BusinessUnit.school_id)
+            & (BusinessUnitMembership.business_unit_id == BusinessUnit.id),
+        ).where(
+            BusinessUnit.school_id == school_id,
+            BusinessUnitMembership.user_id == user.id,
+            BusinessUnitMembership.status == "active",
+            BusinessUnit.status == "active",
+        ).order_by(BusinessUnit.name)).all()
+    return jsonify(simulator=True, business_units=[{
+        "id": unit.id,
+        "name": unit.name,
+        "category": unit.category,
+        "pos_mode": unit.pos_mode,
+        "role": role,
+        "payment_device": "simulator-not-hardware",
+    } for unit, role in rows])
+
+
+@app.route("/api/v1/pos/purchases", methods=["POST"])
+def relational_pos_purchase_api():
+    if not app.config.get("POS_SIMULATOR_ENABLED", False):
+        return jsonify(error="POS simulator is disabled; no RFID hardware connection is configured", simulator_enabled=False), 503
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    payload = request.get_json(silent=True) or {}
+    business_unit_id = payload.get("business_unit_id")
+    student_id = payload.get("student_id")
+    if not isinstance(business_unit_id, str) or not isinstance(student_id, str):
+        return _relational_api_error("Business unit and student identifiers are required", 400)
+    try:
+        attempt = create_purchase(
+            school_id=school_id,
+            business_unit_id=business_unit_id,
+            student_id=student_id,
+            cashier_user_id=user.id,
+            idempotency_key=request.headers.get("Idempotency-Key", ""),
+            amount_minor=payload.get("amount_minor"),
+            items=payload.get("items"),
+            device_reference="simulator",
+        )
+    except POSInvalidRequest as exc:
+        return _relational_api_error(str(exc), 400)
+    except POSForbidden:
+        return _relational_api_error("Cashier is not authorized for this business unit", 403)
+    except POSNotFound as exc:
+        return _relational_api_error(str(exc), 404)
+    except POSConflict as exc:
+        return _relational_api_error(str(exc), 409)
+    return jsonify(
+        simulator=True,
+        payment_status="success" if attempt.status == "authorized" else "rejected",
+        attempt_id=attempt.id,
+        sales_transaction_id=attempt.sales_transaction_id,
+        amount_minor=attempt.amount_minor,
+        rejection_reason=attempt.rejection_reason,
+    ), 200
+
+
+@app.route("/api/v1/pos/rejections", methods=["GET"])
+def relational_pos_rejections_api():
+    if not app.config.get("POS_SIMULATOR_ENABLED", False):
+        return jsonify(error="POS simulator is disabled; no RFID hardware connection is configured", simulator_enabled=False), 503
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    unit_id = request.args.get("business_unit_id")
+    try:
+        limit = max(1, min(int(request.args.get("limit", "50")), 100))
+    except ValueError:
+        return _relational_api_error("Invalid page size", 400)
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        allowed_units = select(BusinessUnitMembership.business_unit_id).where(
+            BusinessUnitMembership.school_id == school_id,
+            BusinessUnitMembership.user_id == user.id,
+            BusinessUnitMembership.status == "active",
+            BusinessUnitMembership.role.in_(["admin", "manager"]),
+        )
+        statement = select(PurchaseAttempt).where(
+            PurchaseAttempt.school_id == school_id,
+            PurchaseAttempt.business_unit_id.in_(allowed_units),
+            PurchaseAttempt.status == "rejected",
+        )
+        if unit_id:
+            statement = statement.where(PurchaseAttempt.business_unit_id == unit_id)
+        rows = sql_session.execute(statement.order_by(PurchaseAttempt.created_at.desc()).limit(limit)).scalars().all()
+    return jsonify(rejections=[{
+        "attempt_id": item.id,
+        "business_unit_id": item.business_unit_id,
+        "pos_mode": item.pos_mode,
+        "amount_minor": item.amount_minor,
+        "reason": item.rejection_reason,
+        "wallet_balance_minor": item.wallet_balance_minor,
+        "daily_remaining_minor": item.daily_remaining_minor,
+        "cashier_user_id": item.cashier_user_id,
+        "device_reference": item.device_reference,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+    } for item in rows])
 
 
 @app.cli.command("seed-rbac")
