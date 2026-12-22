@@ -55,7 +55,7 @@ class FakeClient:
 
 
 class FreshStartMigrationTests(unittest.TestCase):
-    def test_first_read_clears_old_state_and_old_relational_fixtures(self):
+    def test_first_read_preserves_existing_state_and_relational_collections(self):
         uri, database_name = "mongodb+srv://fresh-start.invalid", "fresh_start_test"
         key = (uri, database_name)
         fake_client = FakeClient()
@@ -78,9 +78,10 @@ class FreshStartMigrationTests(unittest.TestCase):
             with app.test_request_context("/"):
                 state = load_db()
             self.assertEqual(state["schema_version"], 3)
-            self.assertEqual(state["users"], [])
-            self.assertEqual(state["students"], [])
-            self.assertEqual(old_users.documents, {})
+            self.assertEqual(state["users"], [{"username": "old"}])
+            self.assertEqual(state["students"], [{"id": "old"}])
+            self.assertEqual(state["bumm_clients"], [])
+            self.assertEqual(old_users.documents["old-user"]["email"], "old@example.test")
             self.assertEqual(app_state.find_one({"_id": STATE_DOCUMENT_ID})["revision"], 8)
         finally:
             _MONGO_STORES.pop(key, None)

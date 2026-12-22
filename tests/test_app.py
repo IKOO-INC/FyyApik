@@ -53,20 +53,25 @@ class PortalTests(unittest.TestCase):
             self.csrf = self.csrf_from(rendered_dashboard)
         return response
 
-    def test_fresh_start_migration_clears_legacy_demo_records(self):
+    def test_schema_migration_preserves_existing_records_and_adds_bumm_collections(self):
         state = app_module.load_db()
         self.assertTrue(state["users"])
         self.assertTrue(state["students"])
+        existing_users = list(state["users"])
+        existing_students = list(state["students"])
         state["schema_version"] = 2
+        state.pop("bumm_clients", None)
+        state.pop("bumm_transactions", None)
         app_module.save_db(state)
 
         migrated = app_module.load_db()
         self.assertEqual(migrated["schema_version"], 3)
-        self.assertEqual(json.loads(app_module.DATA_FILE.read_text(encoding="utf-8"))["students"], [])
-        for key in ("users", "students", "transactions", "announcements", "bills", "payments",
-                    "topup_requests", "savings_transactions", "infaq_transactions"):
-            with self.subTest(key=key):
-                self.assertEqual(migrated[key], [])
+        persisted = json.loads(app_module.DATA_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(persisted["students"], existing_students)
+        self.assertEqual(migrated["users"], existing_users)
+        self.assertEqual(migrated["students"], existing_students)
+        self.assertEqual(migrated["bumm_clients"], [])
+        self.assertEqual(migrated["bumm_transactions"], [])
 
     def test_relational_api_is_disabled_by_default(self):
         self.assertEqual(self.client.get("/api/v1/session").status_code, 404)
@@ -387,7 +392,15 @@ class PortalTests(unittest.TestCase):
     def test_admin_can_create_student_and_portal_account_atomically(self):
         self.login(role="admin", username="admin", password="admin123")
         page = self.client.get("/admin/siswa")
-        self.assertIn(b"Tambah siswa", page.data)
+        self.assertIn(b"Daftar siswa", page.data)
+        self.assertNotIn(b"studentCreateForm", page.data)
+        create_page = self.client.get("/admin/siswa/tambah")
+        self.assertEqual(create_page.status_code, 200)
+        self.assertIn(b"studentCreateForm", create_page.data)
+        wallet_page = self.client.get("/admin/transaksi-dompet")
+        self.assertEqual(wallet_page.status_code, 200)
+        self.assertIn(b"transactionForm", wallet_page.data)
+        self.assertNotIn(b"studentCreateForm", wallet_page.data)
         response = self.client.post("/api/admin/students", json={
             "name": "Siswa Baru", "class": "X IPA 1", "student_id": "NEW-2026-01",
             "username": "siswa.baru", "password": "Passphrase!2026", "email": "baru@example.test",

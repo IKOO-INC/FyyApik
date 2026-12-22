@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}BUMM Client · FyyApik{% endblock %}
+{% block breadcrumb %}BUMM Client{% endblock %}
+{% block content %}
+{% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}{% for category, message in messages %}<div class="alert alert-{{ 'success' if category == 'success' else 'danger' }}" role="alert">{{ message }}</div>{% endfor %}{% endif %}{% endwith %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+  <div><span class="badge text-bg-primary mb-2">PORTAL BUMM CLIENT</span><h1 class="h2 fw-bold mb-1">Halo, {{ client.display_name }}</h1><p class="text-secondary mb-0">Akun BUMM Client · {{ client.username }}</p></div>
+  <form method="post" action="{{ url_for('bumm_logout') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button class="btn btn-outline-secondary" type="submit">Keluar</button></form>
+</div>
+<div class="row g-3 mb-4">
+  <div class="col-12 col-md-5"><div class="card border-0 shadow-sm rounded-4 h-100"><div class="card-body p-4"><div class="text-secondary small">SALDO PENJUALAN TERSEDIA</div><div class="display-6 fw-bold">{{ balance|rupiah }}</div><div class="small text-secondary mt-2">Saldo akan berkurang setelah Bumm Admin mencatat pencairan.</div></div></div></div>
+  <div class="col-12 col-md-7"><div class="card border-0 shadow-sm rounded-4 h-100"><div class="card-body p-4"><h2 class="h5 fw-bold">Catat penjualan</h2><p class="text-secondary small">Masukkan transaksi penjualan yang diterima BUMM Client. Catatan tidak mengubah saldo siswa.</p>
+    <form method="post" action="{{ url_for('bumm_record_sale') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+      <div class="row g-2"><div class="col-12 col-md-7"><label class="form-label" for="description">Keterangan</label><input class="form-control" id="description" name="description" maxlength="180" required></div><div class="col-12 col-md-5"><label class="form-label" for="amount">Jumlah (Rp)</label><input class="form-control" id="amount" name="amount_rupiah" type="number" min="1" max="10000000000" step="1" required></div></div>
+      <button class="btn btn-primary mt-3" type="submit">Simpan penjualan</button>
+    </form>
+  </div></div></div>
+</div>
+<div class="card border-0 shadow-sm rounded-4"><div class="card-body p-4"><h2 class="h5 fw-bold">Riwayat transaksi</h2><div class="table-responsive"><table class="table align-middle"><thead><tr><th>WAKTU</th><th>JENIS</th><th>KETERANGAN</th><th class="text-end">JUMLAH</th></tr></thead><tbody>
+{% for item in transactions %}<tr><td>{{ item.created_at|replace('T',' ') }}</td><td>{{ 'Penjualan' if item.type == 'sale' else 'Pencairan' }}</td><td>{{ item.description }}</td><td class="text-end {{ 'text-danger' if item.amount_rupiah < 0 else 'text-success' }}">{{ item.amount_rupiah|rupiah }}</td></tr>{% else %}<tr><td colspan="4" class="text-center text-secondary py-4">Belum ada transaksi.</td></tr>{% endfor %}
+</tbody></table></div></div></div>
+{% endblock %}

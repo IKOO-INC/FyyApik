@@ -8,5 +8,7 @@
   "payments": [],
   "topup_requests": [],
   "savings_transactions": [],
-  "infaq_transactions": []
+  "infaq_transactions": [],
+  "bumm_clients": [],
+  "bumm_transactions": []
 }

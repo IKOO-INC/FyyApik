@@ -91,9 +91,10 @@ class BUMMApiTests(unittest.TestCase):
         return client.post(path, json=payload, headers=headers)
 
     def test_bumm_client_and_tenant_scoped_unit_product_member_workflows(self):
-        page = self.admin_client.get("/bumm")
+        page = self.admin_client.get("/bumm/login")
         self.assertEqual(page.status_code, 200)
         self.assertIn(b"BUMM Client", page.data)
+        self.assertEqual(self.admin_client.get("/bumm").status_code, 302)
         csrf = self.login(self.admin_client, self.admin_email, "admin-secret")
         overview = self.admin_client.get("/api/v1/bumm/overview")
         self.assertEqual(overview.status_code, 200, overview.get_json())

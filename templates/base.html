@@ -28,13 +28,19 @@
       <section class="nav-section">
         <p class="nav-section-label">SEKOLAH</p>
         <a class="side-link {{ 'active' if active == 'admin' else '' }}" href="/admin/dasboard"><i class="fa-solid fa-chart-pie"></i><span>Ringkasan</span></a>
-        <div class="side-group {{ 'group-active' if active == 'admin-siswa' else '' }}">
-          <button class="side-link side-group-toggle" type="button" data-nav-group="admin-people" aria-expanded="{{ 'true' if active == 'admin-siswa' else 'false' }}"><i class="fa-solid fa-user-graduate"></i><span>Data siswa</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
-          <div class="side-subnav {{ 'show' if active == 'admin-siswa' else '' }}" data-subnav="admin-people"><a class="side-sublink {{ 'active' if active == 'admin-siswa' else '' }}" href="/admin/siswa">Direktori & transaksi</a><a class="side-sublink {{ 'active' if active == 'cek-saldo' else '' }}" href="/dompet/cek-saldo">Cek saldo</a></div>
+        {% set student_menu_active = active in ('admin_students', 'admin_student_create_page', 'cek-saldo') %}
+        <div class="side-group {{ 'group-active' if student_menu_active else '' }}">
+          <button class="side-link side-group-toggle" type="button" data-nav-group="admin-people" aria-expanded="{{ 'true' if student_menu_active else 'false' }}"><i class="fa-solid fa-user-graduate"></i><span>Data siswa</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
+          <div class="side-subnav {{ 'show' if student_menu_active else '' }}" data-subnav="admin-people">
+            <a class="side-sublink {{ 'active' if active == 'admin_student_create_page' else '' }}" href="/admin/siswa/tambah">Tambah siswa</a>
+            <a class="side-sublink {{ 'active' if active == 'admin_students' else '' }}" href="/admin/siswa">Daftar siswa</a>
+            <a class="side-sublink {{ 'active' if active == 'cek-saldo' else '' }}" href="/dompet/cek-saldo">Cek saldo</a>
+          </div>
         </div>
-        <a class="side-link {{ 'active' if active == 'admin-transaksi' else '' }}" href="/admin/transaksi"><i class="fa-solid fa-arrow-right-arrow-left"></i><span>Riwayat transaksi</span></a>
-        <a class="side-link {{ 'active' if active == 'admin-topups' else '' }}" href="/admin/topup"><i class="fa-solid fa-circle-plus"></i><span>Verifikasi isi saldo</span></a>
-        <a class="side-link" href="/bumm"><i class="fa-solid fa-store"></i><span>BUMM Client</span></a>
+        <a class="side-link {{ 'active' if active == 'admin_wallet_transaction_page' else '' }}" href="/admin/transaksi-dompet"><i class="fa-solid fa-money-bill-transfer"></i><span>Transaksi dompet</span></a>
+        <a class="side-link {{ 'active' if active == 'admin_transactions' else '' }}" href="/admin/transaksi"><i class="fa-solid fa-arrow-right-arrow-left"></i><span>Riwayat transaksi</span></a>
+        <a class="side-link {{ 'active' if active == 'admin_topup_requests' else '' }}" href="/admin/topup"><i class="fa-solid fa-circle-plus"></i><span>Verifikasi isi saldo</span></a>
+        <a class="side-link {{ 'active' if active in ('bumm_admin_page', 'bumm_admin_create_client', 'bumm_admin_withdraw') else '' }}" href="/bumm/admin"><i class="fa-solid fa-store"></i><span>Bumm Admin</span></a>
       </section>
       {% elif current_user and current_user.role == 'nasabah' %}
       <section class="nav-section">
@@ -43,9 +49,11 @@
         <div class="side-group {{ 'group-active' if view in ('wallet', 'topup', 'bills', 'payments', 'installments', 'savings', 'infaq') else '' }}">
           <button class="side-link side-group-toggle" type="button" data-nav-group="student-finance" aria-expanded="{{ 'true' if view in ('wallet', 'topup', 'bills', 'payments', 'installments', 'savings', 'infaq') else 'false' }}"><i class="fa-solid fa-wallet"></i><span>Keuangan</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
           <div class="side-subnav {{ 'show' if view in ('wallet', 'topup', 'bills', 'payments', 'installments', 'savings', 'infaq') else '' }}" data-subnav="student-finance">
-            <a class="side-sublink {{ 'active' if view in ('wallet', 'topup') else '' }}" href="/siswa/wallet">Dompet & top up</a>
+            <a class="side-sublink {{ 'active' if view == 'wallet' else '' }}" href="/siswa/wallet">Dompet</a>
+            <a class="side-sublink {{ 'active' if view == 'topup' else '' }}" href="/siswa/wallet/top_up">Isi saldo</a>
             <a class="side-sublink {{ 'active' if view == 'bills' else '' }}" href="/siswa/daftar-tagihan">SPP & tagihan</a>
-            <a class="side-sublink {{ 'active' if view in ('payments', 'installments') else '' }}" href="/siswa/riwayat-pembayaran">Pembayaran</a>
+            <a class="side-sublink {{ 'active' if view == 'payments' else '' }}" href="/siswa/riwayat-pembayaran">Riwayat pembayaran</a>
+            <a class="side-sublink {{ 'active' if view == 'installments' else '' }}" href="/siswa/angsuran">Angsuran</a>
             <a class="side-sublink {{ 'active' if view == 'savings' else '' }}" href="/siswa/tabungan">Tabungan</a>
             <a class="side-sublink {{ 'active' if view == 'infaq' else '' }}" href="/siswa/infaq">Infaq</a>
           </div>
@@ -64,6 +72,7 @@
         <p class="nav-section-label">LOGIN PORTAL</p>
         <a class="side-link" href="/"><i class="fa-solid fa-user-graduate"></i><span>Login Siswa / Nasabah</span></a>
         <a class="side-link" href="/admin/login"><i class="fa-solid fa-shield-halved"></i><span>Login Admin Sekolah</span></a>
+        <a class="side-link" href="/bumm/login"><i class="fa-solid fa-store"></i><span>Login BUMM Client</span></a>
       </section>
       {% endif %}
     </nav>

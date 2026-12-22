@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% block title %}Bumm Admin · FyyApik{% endblock %}
+{% block breadcrumb %}Bumm Admin{% endblock %}
+{% block content %}
+{% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}{% for category, message in messages %}<div class="alert alert-{{ 'success' if category == 'success' else 'danger' }}" role="alert">{{ message }}</div>{% endfor %}{% endif %}{% endwith %}
+<div class="mb-4"><span class="badge text-bg-primary mb-2">ADMINISTRASI BUMM</span><h1 class="h2 fw-bold mb-1">Bumm Admin</h1><p class="text-secondary mb-0">Buat akun BUMM Client, pantau aktivitas dan saldo, lalu catat pencairan tanpa menghapus riwayat transaksi.</p></div>
+<div class="row g-3 mb-4">
+  <div class="col-12 col-lg-4"><div class="card border-0 shadow-sm rounded-4 h-100"><div class="card-body p-4"><h2 class="h5 fw-bold">Buat akun BUMM Client</h2><p class="text-secondary small">Akun client terpisah dari akun admin portal.</p>
+    <form method="post" action="{{ url_for('bumm_admin_create_client') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+      <label class="form-label" for="display_name">Nama client</label><input class="form-control mb-3" id="display_name" name="display_name" maxlength="120" required>
+      <label class="form-label" for="username">Username login</label><input class="form-control mb-3" id="username" name="username" minlength="3" maxlength="40" pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{2,39}" autocomplete="off" required>
+      <label class="form-label" for="password">Kata sandi awal</label><input class="form-control mb-3" id="password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required>
+      <button class="btn btn-primary" type="submit">Buat akun</button>
+    </form><div class="form-text mt-3">Sampaikan kata sandi awal melalui jalur yang aman.</div>
+  </div></div></div>
+  <div class="col-12 col-lg-8"><div class="card border-0 shadow-sm rounded-4 h-100"><div class="card-body p-4"><div class="d-flex justify-content-between gap-2"><div><h2 class="h5 fw-bold">Daftar & aktivitas client</h2><p class="text-secondary small">Jumlah login dan waktu login terakhir membantu memantau aktivitas portal.</p></div><span class="badge text-bg-light align-self-start">{{ clients|length }} akun</span></div>
+    <div class="table-responsive"><table class="table align-middle"><thead><tr><th>CLIENT</th><th>LOGIN</th><th>LOGIN TERAKHIR</th><th class="text-end">SALDO PENJUALAN</th><th>AKSI</th></tr></thead><tbody>
+    {% for client in clients %}<tr><td><strong>{{ client.display_name }}</strong><div class="small text-secondary">{{ client.username }} · {{ client.status }}</div></td><td>{{ client.login_count }}</td><td>{{ (client.last_login_at or 'Belum pernah masuk')|replace('T',' ') }}</td><td class="text-end fw-semibold">{{ balances.get(client.id, 0)|rupiah }}</td><td>{% if balances.get(client.id, 0) > 0 %}<form method="post" action="{{ url_for('bumm_admin_withdraw', client_id=client.id) }}" onsubmit="return confirm('Catat pencairan seluruh saldo penjualan client ini?')"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button class="btn btn-sm btn-outline-primary" type="submit">Catat pencairan</button></form>{% else %}<span class="text-secondary small">—</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="text-center text-secondary py-4">Belum ada BUMM Client. Buat akun pertama melalui formulir ini.</td></tr>{% endfor %}
+    </tbody></table></div>
+  </div></div></div>
+</div>
+<div class="card border-0 shadow-sm rounded-4"><div class="card-body p-4"><h2 class="h5 fw-bold">Riwayat penjualan & pencairan</h2><div class="table-responsive"><table class="table align-middle"><thead><tr><th>WAKTU</th><th>CLIENT</th><th>JENIS</th><th>KETERANGAN</th><th class="text-end">JUMLAH</th></tr></thead><tbody>
+{% for item in transactions %}<tr><td>{{ item.created_at|replace('T',' ') }}</td><td>{% for client in clients %}{% if client.id == item.client_id %}{{ client.display_name }}{% endif %}{% endfor %}</td><td>{{ 'Penjualan' if item.type == 'sale' else 'Pencairan' }}</td><td>{{ item.description }}</td><td class="text-end {{ 'text-danger' if item.amount_rupiah < 0 else 'text-success' }}">{{ item.amount_rupiah|rupiah }}</td></tr>{% else %}<tr><td colspan="5" class="text-center text-secondary py-4">Belum ada aktivitas transaksi.</td></tr>{% endfor %}
+</tbody></table></div><div class="small text-secondary">Riwayat menampilkan maksimal 100 transaksi terbaru. Pencairan menyimpan entri audit negatif; transaksi penjualan lama tidak dihapus.</div></div></div>
+{% endblock %}

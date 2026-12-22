@@ -1,0 +1,3 @@
+{% macro transaction_table(rows) %}
+<div class="table-responsive"><table class="table recent-table align-middle"><thead><tr><th>JENIS</th><th>CATATAN</th><th>WAKTU</th><th>JUMLAH</th><th>STATUS</th></tr></thead><tbody>{% for tx in rows %}<tr><td>{{ tx.type|title }}</td><td>{{ tx.description }}<small>{{ tx.actor or 'Siswa' }}</small></td><td>{{ tx.created_at[0:16].replace('T',' ') }}</td><td class="fw-semibold {{ 'text-green' if tx.type in ('setor','topup') else '' }}">{{ '+' if tx.type in ('setor','topup') else '−' }} {{ tx.amount|rupiah }}</td><td><span class="status-pill status-success">{{ tx.status }}</span></td></tr>{% else %}<tr><td colspan="5">Belum ada transaksi.</td></tr>{% endfor %}</tbody></table></div>
+{% endmacro %}

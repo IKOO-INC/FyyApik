@@ -144,8 +144,8 @@ def prevent_private_page_caching(response):
     if request.path == "/develop/db-schema":
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
-    has_authenticated_session = bool(session.get("user_id") or session.get("relational_user_id"))
-    is_logout = request.endpoint == "logout" or (request.endpoint == "relational_session_api" and request.method == "DELETE")
+    has_authenticated_session = bool(session.get("user_id") or session.get("relational_user_id") or session.get("bumm_client_id"))
+    is_logout = request.endpoint in {"logout", "bumm_logout"} or (request.endpoint == "relational_session_api" and request.method == "DELETE")
     if (has_authenticated_session and not request.path.startswith("/static/")) or is_logout:
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers["Pragma"] = "no-cache"
@@ -187,15 +187,13 @@ def _empty_application_state():
         "topup_requests": [],
         "savings_transactions": [],
         "infaq_transactions": [],
+        "bumm_clients": [],
+        "bumm_transactions": [],
     }
 
 
 def _migrate_db(state):
-    version = int(state.get("schema_version", 1))
-    if version < EMPTY_STATE_VERSION:
-        # One-time fresh-start migration. Old example/test records are intentionally
-        # discarded; new records will be entered through the admin portal.
-        return _empty_application_state()
+    """Add newly introduced fields without replacing existing business records."""
     clean = dict(state)
     for key, value in _empty_application_state().items():
         clean.setdefault(key, value)
@@ -203,22 +201,8 @@ def _migrate_db(state):
     return clean
 
 
-def _clear_mongo_domain_documents(store):
-    database_name = app.config.get("MONGODB_DATABASE", "fyyapik").strip()
-    mongo_database = store.client[database_name]
-    for table in db.metadata.sorted_tables:
-        if table.name == "alembic_version":
-            continue
-        mongo_database[table.name].delete_many({})
-
-
 def _migrate_mongo_state(state):
-    """Reset old relational fixture collections once alongside the legacy state."""
-    version = int(state.get("schema_version", 1))
-    if version < EMPTY_STATE_VERSION:
-        store = _mongo_state_store()
-        if store is not None:
-            _clear_mongo_domain_documents(store)
+    """Upgrade application-state fields without deleting existing Atlas data."""
     return _migrate_db(state)
 
 
@@ -228,10 +212,6 @@ def load_db():
         if has_request_context() and hasattr(g, "_fyyapik_mongo_state"):
             return g._fyyapik_mongo_state
         seed = _migrate_db(_read_json(SEED_FILE))
-        if mongo_store.read_current() is None:
-            # Fresh Atlas databases can still contain domain collections left by
-            # an earlier partial fixture run; start them empty as requested.
-            _clear_mongo_domain_documents(mongo_store)
         state, revision = mongo_store.load_or_initialize(seed, _migrate_mongo_state)
         if has_request_context():
             g._fyyapik_mongo_state = state
@@ -319,6 +299,28 @@ def login_required(role=None):
             return view(*args, **kwargs)
         return wrapped
     return decorator
+
+
+def current_bumm_client():
+    client_id = session.get("bumm_client_id")
+    if not client_id:
+        return None
+    state = load_db()
+    client = next((item for item in state.get("bumm_clients", []) if item.get("id") == client_id), None)
+    if not client or client.get("status") != "active":
+        session.clear()
+        return None
+    return client
+
+
+def bumm_client_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if current_bumm_client() is None:
+            return redirect(url_for("bumm_login", next=request.path))
+        return view(*args, **kwargs)
+    return wrapped
+
 
 @app.template_filter("rupiah")
 def rupiah(value):
@@ -455,9 +457,30 @@ def admin_dashboard():
 @app.route("/admin/siswa")
 @login_required("admin")
 def admin_students():
-    db = load_db()
+    state = load_db()
     store_label = "MongoDB Atlas" if app.config.get("MONGODB_URI") else ("JSON sementara Vercel (tidak persisten)" if _is_vercel else "penyimpanan JSON lokal")
-    return render_template("admin_students.html", active="admin-siswa", students=db["students"], store_label=store_label, can_create_students=bool(app.config.get("MONGODB_URI")) or not _is_vercel)
+    users_by_student = {item.get("student_id"): item for item in state.get("users", []) if item.get("role") == "nasabah"}
+    return render_template("admin_students.html", active="admin_students", students=state["students"], store_label=store_label, users_by_student=users_by_student)
+
+
+@app.route("/admin/siswa/tambah")
+@login_required("admin")
+def admin_student_create_page():
+    store_label = "MongoDB Atlas" if app.config.get("MONGODB_URI") else ("JSON sementara Vercel (tidak persisten)" if _is_vercel else "penyimpanan JSON lokal")
+    return render_template(
+        "admin_student_create.html",
+        active="admin_student_create",
+        store_label=store_label,
+        can_create_students=bool(app.config.get("MONGODB_URI")) or not _is_vercel,
+    )
+
+
+@app.route("/admin/transaksi-dompet")
+@login_required("admin")
+def admin_wallet_transaction_page():
+    state = load_db()
+    students = sorted(state.get("students", []), key=lambda item: (item.get("name", "").lower(), item.get("id", "")))
+    return render_template("admin_wallet_transactions.html", active="admin_wallet_transactions", students=students)
 
 
 @app.route("/api/admin/students", methods=["POST"])
@@ -529,7 +552,7 @@ def create_legacy_student():
 def admin_transactions():
     db = load_db()
     transactions = sorted(db["transactions"], key=lambda item: item["created_at"], reverse=True)
-    return render_template("admin_transactions.html", active="admin-transaksi", transactions=[_transaction_view(db, item) for item in transactions])
+    return render_template("admin_transactions.html", active="admin_transactions", transactions=[_transaction_view(db, item) for item in transactions])
 
 
 @app.route("/admin/topup")
@@ -541,7 +564,7 @@ def admin_topup_requests():
     for item in sorted(db.get("topup_requests", []), key=lambda row: row["created_at"], reverse=True):
         student = students.get(item["student_id"], {})
         requests.append({**item, "student_name": student.get("name", "Siswa dihapus"), "student_class": student.get("class", "-")})
-    return render_template("admin_topups.html", active="admin-topups", topup_requests=requests)
+    return render_template("admin_topups.html", active="admin_topup_requests", topup_requests=requests)
 
 
 @app.route("/admin/topup/<request_id>/<action>", methods=["POST"])
@@ -603,13 +626,25 @@ def _render_nasabah_page(view, **extra):
         "transactions": transactions[:20],
         "bills": bills,
         "announcement": announcement,
+        "announcements": [item for item in db.get("announcements", []) if item.get("published")],
         "unpaid_bill_count": sum(1 for bill in bills if bill["paid_amount"] < bill["amount"]),
         "unpaid_bill_total": sum(max(0, bill["amount"] - bill["paid_amount"]) for bill in bills),
         "topup_requests": sorted((item for item in db.get("topup_requests", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True),
         "payments": sorted((item for item in db.get("payments", []) if item["student_id"] == student["id"]), key=lambda item: item["created_at"], reverse=True),
     }
     context.update(extra)
-    templates = {"topup": "student/topup.html", "bills": "student/bills.html"}
+    templates = {
+        "topup": "student/topup.html",
+        "bills": "student/bills.html",
+        "wallet": "student/wallet.html",
+        "payments": "student/payments.html",
+        "installments": "student/installments.html",
+        "savings": "student/savings.html",
+        "infaq": "student/infaq.html",
+        "education": "student/education.html",
+        "profile": "student/profile.html",
+        "notifications": "student/notifications.html",
+    }
     return render_template(templates.get(view, "user_dashboard.html"), **context)
 
 
@@ -1181,8 +1216,144 @@ def relational_admin_topup_resolve_api(request_id, action):
 
 
 @app.route("/bumm")
+@bumm_client_required
 def bumm_client():
-    return render_template("bumm.html")
+    client = current_bumm_client()
+    state = load_db()
+    transactions = sorted(
+        (item for item in state.get("bumm_transactions", []) if item.get("client_id") == client["id"]),
+        key=lambda item: item.get("created_at", ""),
+        reverse=True,
+    )
+    balance = sum(int(item.get("amount_rupiah", 0)) for item in transactions)
+    return render_template("bumm_client.html", client=client, transactions=transactions, balance=balance)
+
+
+@app.route("/bumm/login", methods=["GET", "POST"])
+def bumm_login():
+    if current_bumm_client():
+        return redirect(url_for("bumm_client"))
+    error = None
+    if request.method == "POST":
+        username = request.form.get("username", "").strip().lower()
+        password = request.form.get("password", "")
+        state = load_db()
+        client = next((item for item in state.get("bumm_clients", []) if item.get("username", "").lower() == username), None)
+        if client and client.get("status") == "active" and check_password_hash(client.get("password_hash", ""), password):
+            session.clear()
+            session.permanent = True
+            session["bumm_client_id"] = client["id"]
+            client["login_count"] = int(client.get("login_count", 0)) + 1
+            client["last_login_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            save_db(state)
+            return redirect(url_for("bumm_client"))
+        error = "Username atau kata sandi BUMM Client tidak sesuai."
+    return render_template("bumm_login.html", error=error)
+
+
+@app.route("/bumm/logout", methods=["POST"])
+@bumm_client_required
+def bumm_logout():
+    session.clear()
+    return redirect(url_for("bumm_login"))
+
+
+@app.route("/bumm/sales", methods=["POST"])
+@bumm_client_required
+def bumm_record_sale():
+    description = request.form.get("description", "").strip()
+    raw_amount = request.form.get("amount_rupiah", "").strip()
+    try:
+        amount = int(raw_amount)
+    except (TypeError, ValueError):
+        amount = 0
+    if amount < 1 or amount > 10_000_000_000 or not description or len(description) > 180:
+        flash("Isi keterangan dan jumlah penjualan yang valid.", "error")
+        return redirect(url_for("bumm_client"))
+    client = current_bumm_client()
+    state = load_db()
+    state.setdefault("bumm_transactions", []).append({
+        "id": "BUMM-" + uuid.uuid4().hex[:12].upper(),
+        "client_id": client["id"],
+        "type": "sale",
+        "amount_rupiah": amount,
+        "description": description,
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "actor": client["id"],
+    })
+    save_db(state)
+    flash("Penjualan berhasil dicatat.", "success")
+    return redirect(url_for("bumm_client"))
+
+
+@app.route("/bumm/admin", methods=["GET"])
+@login_required(role="admin")
+def bumm_admin_page():
+    state = load_db()
+    clients = sorted(state.get("bumm_clients", []), key=lambda item: item.get("created_at", ""), reverse=True)
+    transactions = sorted(state.get("bumm_transactions", []), key=lambda item: item.get("created_at", ""), reverse=True)
+    totals = {}
+    for transaction in transactions:
+        client_id = transaction.get("client_id")
+        totals[client_id] = totals.get(client_id, 0) + int(transaction.get("amount_rupiah", 0))
+    return render_template("bumm_admin.html", clients=clients, transactions=transactions[:100], balances=totals)
+
+
+@app.route("/bumm/admin/clients", methods=["POST"])
+@login_required(role="admin")
+def bumm_admin_create_client():
+    username = request.form.get("username", "").strip().lower()
+    display_name = request.form.get("display_name", "").strip()
+    password = request.form.get("password", "")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,39}", username):
+        flash("Username 3–40 karakter: huruf kecil, angka, titik, garis bawah, atau tanda hubung.", "error")
+        return redirect(url_for("bumm_admin_page"))
+    if not display_name or len(display_name) > 120 or len(password) < 12 or len(password) > 128:
+        flash("Nama wajib diisi dan kata sandi awal harus 12–128 karakter.", "error")
+        return redirect(url_for("bumm_admin_page"))
+    state = load_db()
+    if any(item.get("username", "").lower() == username for item in state.get("bumm_clients", [])):
+        flash("Username BUMM Client sudah digunakan.", "error")
+        return redirect(url_for("bumm_admin_page"))
+    state.setdefault("bumm_clients", []).append({
+        "id": "BCL-" + uuid.uuid4().hex[:12].upper(),
+        "username": username,
+        "display_name": display_name,
+        "password_hash": generate_password_hash(password),
+        "status": "active",
+        "login_count": 0,
+        "last_login_at": None,
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created_by": current_user()["id"],
+    })
+    save_db(state)
+    flash(f"Akun BUMM Client {username} berhasil dibuat.", "success")
+    return redirect(url_for("bumm_admin_page"))
+
+
+@app.route("/bumm/admin/clients/<client_id>/withdraw", methods=["POST"])
+@login_required(role="admin")
+def bumm_admin_withdraw(client_id):
+    state = load_db()
+    client = next((item for item in state.get("bumm_clients", []) if item.get("id") == client_id), None)
+    if client is None:
+        abort(404)
+    balance = sum(int(item.get("amount_rupiah", 0)) for item in state.get("bumm_transactions", []) if item.get("client_id") == client_id)
+    if balance <= 0:
+        flash("Tidak ada saldo penjualan yang dapat dicairkan.", "error")
+        return redirect(url_for("bumm_admin_page"))
+    state.setdefault("bumm_transactions", []).append({
+        "id": "BUMM-" + uuid.uuid4().hex[:12].upper(),
+        "client_id": client_id,
+        "type": "withdrawal",
+        "amount_rupiah": -balance,
+        "description": "Pencairan saldo penjualan",
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "actor": current_user()["id"],
+    })
+    save_db(state)
+    flash(f"Saldo {client['display_name']} sebesar Rp {balance:,} dicatat telah dicairkan.".replace(",", "."), "success")
+    return redirect(url_for("bumm_admin_page"))
 
 
 def _bumm_error_response(exc):
@@ -1318,6 +1489,12 @@ def bumm_overview_api():
             "created_at": tx.created_at.isoformat() if tx.created_at else None,
         } for tx in rows[:30]],
     )
+
+
+@app.route("/bumm/operations")
+@login_required(role="admin")
+def bumm_operations_page():
+    return render_template("bumm_relational.html")
 
 
 @app.route("/bumm/receipt/<sale_id>")
