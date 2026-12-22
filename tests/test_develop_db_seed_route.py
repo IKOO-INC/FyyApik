@@ -153,6 +153,16 @@ class DeveloperMongoSeedRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.fake_client.database.collections["application_state"].documents, [])
 
+    def test_seed_skips_populated_collection_without_changing_its_schema_or_document(self):
+        users = self.fake_client.database.create_collection("users", validator={"custom": "validator"})
+        users.insert_one({"_id": "preexisting-user", "id": "existing-id", "email": "keep@example.test"})
+        preview = self.client.get("/develop/db-seed")
+        response = self.client.post("/develop/db-seed", data={"_csrf_token": self._csrf(preview)})
+        self.assertEqual(response.status_code, 200, response.data.decode())
+        self.assertEqual(users.documents, [{"_id": "preexisting-user", "id": "existing-id", "email": "keep@example.test"}])
+        self.assertEqual(users.validator, {"custom": "validator"})
+        self.assertEqual(users.indexes, {})
+
     def test_existing_application_state_is_preserved(self):
         self.fake_client.database["application_state"].insert_one({
             "_id": STATE_DOCUMENT_ID,

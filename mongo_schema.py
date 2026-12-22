@@ -144,9 +144,17 @@ def plan_collections(metadata) -> list[CollectionPlan]:
     return plans
 
 
-def ensure_schema(database, metadata) -> dict:
-    """Create missing collections and indexes. Existing collections/documents are preserved."""
+def ensure_schema(database, metadata, collection_names=None) -> dict:
+    """Create missing collections/indexes, optionally restricting work to named collections.
+
+    Existing documents and validators are never replaced. Callers that want to leave
+    pre-existing collections completely untouched can pass only collection names
+    that do not yet exist.
+    """
     plans = plan_collections(metadata)
+    if collection_names is not None:
+        requested_names = set(collection_names)
+        plans = [plan for plan in plans if plan.name in requested_names]
     existing_names = set(database.list_collection_names())
     created = []
     preserved = []

@@ -1795,18 +1795,22 @@ def develop_db_seed():
         state_doc = database["application_state"].find_one({"_id": STATE_DOCUMENT_ID})
         state = _migrate_db(_read_json(SEED_FILE))
         result = None
+        collection_names = sorted(table.name for table in db.metadata.sorted_tables if table.name != "alembic_version")
+        collection_names.append("application_state")
         if request.method == "POST":
-            ensure_schema(database, db.metadata)
-            store.load_or_initialize(state, _migrate_db)
+            # Do not alter validators/indexes on pre-existing collections. Those
+            # with documents are skipped by the seeder; empty existing collections
+            # are also left structurally alone and only receive their first fixture.
+            missing_collections = set(collection_names) - set(database.list_collection_names())
+            ensure_schema(database, db.metadata, collection_names=missing_collections)
+            if state_doc is None:
+                store.load_or_initialize(state, _migrate_db)
             result = seed_empty_collections(database, db.metadata)
             # Include application_state in the result; it is an independent
             # collection and must also contain the real login fixture.
             result["seeded_count"] += int(state_doc is None)
             if state_doc is not None:
                 result["preserved_count"] += 1
-
-        collection_names = sorted(table.name for table in db.metadata.sorted_tables if table.name != "alembic_version")
-        collection_names.append("application_state")
         collections = []
         for name in collection_names:
             document = database[name].find_one({})
@@ -1818,9 +1822,10 @@ def develop_db_seed():
             collection_count=len(collections), csrf_token=_csrf_token(), result=result,
         )
     except Exception:
+        app.logger.exception("Development Mongo seed failed; existing collection documents were not replaced")
         return render_template(
             "develop_db_seed.html", connected=False,
-            error="Seed gagal. Periksa koneksi Atlas dan konfigurasi collection; data yang sudah ada tidak ditimpa.",
+            error="Seed gagal. Data yang sudah ada dilewati dan tidak ditimpa. Periksa log deployment untuk detail error.",
             database_name=database_name, collections=[], empty_count=0,
             collection_count=0, csrf_token=_csrf_token(), result=None,
         ), 503
