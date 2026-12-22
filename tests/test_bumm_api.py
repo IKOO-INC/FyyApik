@@ -91,6 +91,11 @@ class BUMMApiTests(unittest.TestCase):
         return client.post(path, json=payload, headers=headers)
 
     def test_bumm_client_and_tenant_scoped_unit_product_member_workflows(self):
+        operations = self.admin_client.get("/bumm/operations")
+        self.assertEqual(operations.status_code, 200)
+        self.assertIn(b"BUMM \xc2\xb7 Unit Usaha", operations.data)
+        self.assertIn(b"Masuk ke Unit Usaha", operations.data)
+        self.assertNotIn(b"BUMM Client", operations.data)
         page = self.admin_client.get("/bumm/login")
         self.assertEqual(page.status_code, 200)
         self.assertIn(b"BUMM Client", page.data)

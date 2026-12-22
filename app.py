@@ -902,6 +902,8 @@ def admin_fee_receipt(payment_id):
 @app.route("/admin/fitur")
 @login_required("admin")
 def admin_feature_suite():
+    if request.args.get("module") == "bumm":
+        return redirect(url_for("bumm_operations_page"))
     state = load_db()
     safe_students = [{**{key: row.get(key) for key in ("id", "name", "class", "status")}, "balance": int(row.get("balance", 0) or 0), "savings_balance": int(row.get("savings_balance", 0) or 0), "daily_limit": int(row.get("daily_limit", 0) or 0), "weekly_limit": int(row.get("weekly_limit", 0) or 0), "per_transaction_limit": int(row.get("per_transaction_limit", 0) or 0)} for row in state.get("students", [])]
     safe_users = [{key: row.get(key) for key in ("id", "username", "display_name", "role", "student_id", "active")} for row in state.get("users", [])]
@@ -2204,7 +2206,6 @@ def bumm_overview_api():
 
 
 @app.route("/bumm/operations")
-@login_required(role="admin")
 def bumm_operations_page():
     return render_template("bumm_relational.html")
 

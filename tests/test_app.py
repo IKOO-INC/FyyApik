@@ -183,12 +183,15 @@ class PortalTests(unittest.TestCase):
 
     def test_admin_suite_pages_and_configuration_api(self):
         self.login(role="admin", username="admin", password="admin123")
-        modules = ("overview", "configuration", "academic", "kbm", "attendance", "library", "wallet", "finance", "savings", "staff", "bumm", "gallery", "reports")
+        modules = ("overview", "configuration", "academic", "kbm", "attendance", "library", "wallet", "finance", "savings", "staff", "gallery", "reports")
         for module in modules:
             with self.subTest(module=module):
                 response = self.client.get(f"/admin/fitur?module={module}")
                 self.assertEqual(response.status_code, 200)
-                self.assertIn(b"Administrasi Sekolah", response.data)
+                self.assertIn(b"Pengelolaan yayasan", response.data)
+        unified_bumm = self.client.get("/admin/fitur?module=bumm")
+        self.assertEqual(unified_bumm.status_code, 302)
+        self.assertEqual(unified_bumm.location, "/bumm/operations")
         response = self.client.post("/api/admin/fitur/configuration/save", json={
             "institution_code": "SCHOOL-01", "institution_name": "Sekolah Uji",
             "leader_name": "Pimpinan", "address": "Jalan Uji", "academic_year": "2026/2027",
@@ -212,15 +215,23 @@ class PortalTests(unittest.TestCase):
             b'/admin/fitur?module=attendance', b'/admin/fitur?module=library',
             b'/admin/fitur?module=wallet', b'/admin/fitur?module=finance',
             b'/admin/fitur?module=savings', b'/admin/fitur?module=reports',
-            b'/admin/fitur?module=staff', b'/admin/fitur?module=bumm',
+            b'/admin/fitur?module=staff',
             b'/admin/fitur?module=gallery',
         ):
             with self.subTest(href=href):
                 self.assertIn(href, response.data)
+        self.assertIn(b"ADMIN YAYASAN", response.data)
+        self.assertIn(b"Pengelolaan yayasan", response.data)
         self.assertIn(b"Akademik & KBM", response.data)
         self.assertIn(b"Keuangan & teller", response.data)
-        self.assertIn(b"data-nav-group=\"school-operations\"", response.data)
+        self.assertIn(b"BUMM \xc2\xb7 Unit Usaha", response.data)
+        self.assertIn(b"data-nav-group=\"foundation-operations\"", response.data)
+        self.assertNotIn(b"Bumm Admin", response.data)
         self.assertNotIn(b'aria-label="Modul administrasi"', response.data)
+
+        legacy_bumm = self.client.get("/admin/fitur?module=bumm")
+        self.assertEqual(legacy_bumm.status_code, 302)
+        self.assertEqual(legacy_bumm.location, "/bumm/operations")
 
     def test_cloudinary_upload_returns_validated_secure_url_and_is_persisted(self):
         self.login(role="admin", username="admin", password="admin123")
