@@ -1,3 +1,4 @@
+import json
 import re
 import tempfile
 import unittest
@@ -12,12 +13,18 @@ from werkzeug.wrappers import Response
 class PortalTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
+        self.old_data_file = app_module.DATA_FILE
         app_module.DATA_FILE = Path(self.temp_dir.name) / "db.json"
+        fixture_path = Path(__file__).parent / "fixtures" / "demo_state.json"
+        fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        fixture["schema_version"] = app_module.EMPTY_STATE_VERSION
+        app_module.DATA_FILE.write_text(json.dumps(fixture), encoding="utf-8")
         app_module.app.config.update(TESTING=True, SECRET_KEY="test-only-secret", RELATIONAL_API_ENABLED=False)
         self.client = app_module.app.test_client()
         self.csrf = None
 
     def tearDown(self):
+        app_module.DATA_FILE = self.old_data_file
         self.temp_dir.cleanup()
 
     @staticmethod
@@ -46,18 +53,20 @@ class PortalTests(unittest.TestCase):
             self.csrf = self.csrf_from(rendered_dashboard)
         return response
 
-    def test_json_schema_upgrade_preserves_existing_records(self):
-        db = app_module.load_db()
-        original_student_ids = [item["id"] for item in db["students"]]
-        original_transactions = len(db["transactions"])
-        db["schema_version"] = 1
-        db.pop("topup_requests", None)
-        app_module.save_db(db)
+    def test_fresh_start_migration_clears_legacy_demo_records(self):
+        state = app_module.load_db()
+        self.assertTrue(state["users"])
+        self.assertTrue(state["students"])
+        state["schema_version"] = 2
+        app_module.save_db(state)
+
         migrated = app_module.load_db()
-        self.assertEqual(migrated["schema_version"], 2)
-        self.assertEqual(migrated["topup_requests"], [])
-        self.assertEqual([item["id"] for item in migrated["students"]], original_student_ids)
-        self.assertEqual(len(migrated["transactions"]), original_transactions)
+        self.assertEqual(migrated["schema_version"], 3)
+        self.assertEqual(json.loads(app_module.DATA_FILE.read_text(encoding="utf-8"))["students"], [])
+        for key in ("users", "students", "transactions", "announcements", "bills", "payments",
+                    "topup_requests", "savings_transactions", "infaq_transactions"):
+            with self.subTest(key=key):
+                self.assertEqual(migrated[key], [])
 
     def test_relational_api_is_disabled_by_default(self):
         self.assertEqual(self.client.get("/api/v1/session").status_code, 404)
@@ -76,6 +85,46 @@ class PortalTests(unittest.TestCase):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 response.close()
+
+    def test_blank_release_starts_with_code_bootstrap_admin_and_no_business_data(self):
+        app_module.DATA_FILE.write_text(json.dumps(app_module._empty_application_state()), encoding="utf-8")
+        login_page = self.client.get("/admin/login")
+        response = self.client.post("/admin/login", data={
+            "username": "admin",
+            "password": "FYY",
+            "_csrf_token": self.csrf_from(login_page),
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/admin/dasboard")
+
+        dashboard = self.client.get("/admin/dasboard")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn(b"0", dashboard.data)
+        students_page = self.client.get("/admin/siswa")
+        self.assertEqual(students_page.status_code, 200)
+        self.assertIn(b"0 akun dompet", students_page.data)
+        state = app_module.load_db()
+        self.assertEqual(state["users"], [])
+        self.assertEqual(state["students"], [])
+
+        students_page = self.client.get("/admin/siswa")
+        csrf = re.search(rb'<meta name="csrf-token" content="([^"]+)"', students_page.data).group(1).decode()
+        created = self.client.post("/api/admin/students", json={
+            "name": "Siswa Baru",
+            "class": "Kelas 1",
+            "username": "siswa.baru",
+            "password": "PasswordAwal123!",
+        }, headers={"X-CSRF-Token": csrf})
+        self.assertEqual(created.status_code, 201, created.data.decode())
+        student_id = created.json["student"]["id"]
+        transaction = self.client.post("/api/admin/transactions", json={
+            "student_id": student_id,
+            "type": "setor",
+            "amount": 25000,
+            "description": "Setoran awal",
+        }, headers={"X-CSRF-Token": csrf})
+        self.assertEqual(transaction.status_code, 201, transaction.data.decode())
+        self.assertEqual(transaction.json["student"]["balance"], 25000)
 
     def test_admin_uses_polished_light_theme_without_dark_mode_control(self):
         self.login(role="admin", username="admin", password="admin123")
@@ -96,7 +145,7 @@ class PortalTests(unittest.TestCase):
                 response = self.client.get(path, follow_redirects=True)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(b"RINGKASAN SISWA", response.data)
-                self.assertIn(b"M. FARHAN MUNIFUDIN", response.data)
+                self.assertIn(b"SISWA UJI SATU", response.data)
         dashboard = self.client.get("/siswa/dasboard")
         self.assertIn(b"Fitur Nasabah", dashboard.data)
         self.assertIn(b"Top up dompet", dashboard.data)

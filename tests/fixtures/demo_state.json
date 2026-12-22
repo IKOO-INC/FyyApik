@@ -1,0 +1,343 @@
+{
+  "schema_version": 2,
+  "users": [
+    {
+      "id": "usr-admin-01",
+      "username": "admin",
+      "display_name": "Admin Uji",
+      "role": "admin",
+      "student_id": null,
+      "password_hash": "scrypt:32768:8:1$B09pGimz3ZZMQRxc$319c4352e5264b12104cdc27a7f788bdc384230dec93fed14974b4ad77daa05c37a185500902bc0f67e76cf4cde8b08f5b69a9b14b7513372f2043f6a756eb5c"
+    },
+    {
+      "id": "usr-student-01",
+      "username": "siswa01",
+      "display_name": "Siswa Uji Satu",
+      "role": "nasabah",
+      "student_id": "2351389023",
+      "password_hash": "scrypt:32768:8:1$t2ybcuYTe8VtsiVI$81489d20a385623924138536073a758178e82b113201b42703acf47c410ae6e9bf16840a010bf01088e33aab778eb0de3a7fa49887ed7e581cfee643def7d923"
+    }
+  ],
+  "students": [
+    {
+      "id": "2351389023",
+      "name": "SISWA UJI SATU",
+      "class": "Kelas Uji",
+      "balance": 244,
+      "daily_limit": 15000,
+      "daily_spent": 2000,
+      "weekly_limit": 85000,
+      "weekly_spent": 2000,
+      "status": "Aktif",
+      "email": "student@example.test",
+      "phone": "0800000000",
+      "birth": "KOTA UJI, 01-01-2010",
+      "address": "Alamat Uji",
+      "mother": "Wali Uji",
+      "mother_job": "Pekerjaan Uji",
+      "mother_phone": "0800000000",
+      "classes": [
+        "Sekolah Uji · Kelas Uji"
+      ],
+      "father": "Wali Uji",
+      "father_job": "Pekerjaan Uji",
+      "father_phone": "0800000000",
+      "savings_balance": 250000,
+      "display_class": "Kelas Uji"
+    },
+    {
+      "id": "2410320433",
+      "name": "SISWA UJI DUA",
+      "class": "Kelas Uji",
+      "balance": 125000,
+      "daily_limit": 25000,
+      "daily_spent": 8000,
+      "weekly_limit": 125000,
+      "weekly_spent": 18000,
+      "status": "Aktif",
+      "email": "student@example.test",
+      "phone": "0800000000",
+      "birth": "KOTA UJI, 01-01-2010",
+      "address": "Alamat Uji",
+      "mother": "Wali Uji",
+      "mother_job": "Pekerjaan Uji",
+      "mother_phone": "0800000000",
+      "classes": [
+        "Sekolah Uji · Kelas Uji"
+      ]
+    },
+    {
+      "id": "S01250074",
+      "name": "SISWA UJI TIGA",
+      "class": "Kelas Uji",
+      "balance": 78000,
+      "daily_limit": 20000,
+      "daily_spent": 5000,
+      "weekly_limit": 100000,
+      "weekly_spent": 15000,
+      "status": "Aktif",
+      "email": "student@example.test",
+      "phone": "0800000000",
+      "birth": "KOTA UJI, 01-01-2010",
+      "address": "Alamat Uji",
+      "mother": "Wali Uji",
+      "mother_job": "Pekerjaan Uji",
+      "mother_phone": "0800000000",
+      "classes": [
+        "Sekolah Uji · Kelas Uji"
+      ]
+    },
+    {
+      "id": "212221",
+      "name": "SISWA UJI EMPAT",
+      "class": "Kelas Uji",
+      "balance": 54000,
+      "daily_limit": 15000,
+      "daily_spent": 0,
+      "weekly_limit": 85000,
+      "weekly_spent": 0,
+      "status": "Aktif",
+      "email": "student@example.test",
+      "phone": "0800000000",
+      "birth": "KOTA UJI, 01-01-2010",
+      "address": "Alamat Uji",
+      "mother": "Wali Uji",
+      "mother_job": "Pekerjaan Uji",
+      "mother_phone": "0800000000",
+      "classes": [
+        "Sekolah Uji · Kelas Uji"
+      ]
+    },
+    {
+      "id": "S01260031",
+      "name": "SISWA UJI LIMA",
+      "class": "Kelas Uji",
+      "balance": 32000,
+      "daily_limit": 15000,
+      "daily_spent": 1500,
+      "weekly_limit": 85000,
+      "weekly_spent": 4500,
+      "status": "Aktif",
+      "email": "student@example.test",
+      "phone": "0800000000",
+      "birth": "KOTA UJI, 01-01-2010",
+      "address": "Alamat Uji",
+      "mother": "Wali Uji",
+      "mother_job": "Pekerjaan Uji",
+      "mother_phone": "0800000000",
+      "classes": [
+        "Sekolah Uji · Kelas Uji"
+      ]
+    },
+    {
+      "id": "2410320469",
+      "name": "SISWA UJI ENAM",
+      "class": "Kelas Uji",
+      "balance": 91000,
+      "daily_limit": 15000,
+      "daily_spent": 4000,
+      "weekly_limit": 85000,
+      "weekly_spent": 12000,
+      "status": "Aktif",
+      "email": "student@example.test",
+      "phone": "0800000000",
+      "birth": "KOTA UJI, 01-01-2010",
+      "address": "Alamat Uji",
+      "mother": "Wali Uji",
+      "mother_job": "Pekerjaan Uji",
+      "mother_phone": "0800000000",
+      "classes": [
+        "Sekolah Uji · Kelas Uji"
+      ]
+    }
+  ],
+  "transactions": [
+    {
+      "id": "TRX-20260618-001",
+      "student_id": "2351389023",
+      "type": "setor",
+      "amount": 100000,
+      "description": "Transaksi uji",
+      "created_at": "2026-06-18T09:42:00",
+      "actor": "Teller",
+      "status": "Berhasil"
+    },
+    {
+      "id": "TRX-20260617-001",
+      "student_id": "2351389023",
+      "type": "tarik",
+      "amount": 12000,
+      "description": "Transaksi uji",
+      "created_at": "2026-06-17T12:16:00",
+      "actor": "Kantin sekolah",
+      "status": "Berhasil"
+    },
+    {
+      "id": "TRX-20260616-001",
+      "student_id": "2410320433",
+      "type": "setor",
+      "amount": 50000,
+      "description": "Transaksi uji",
+      "created_at": "2026-06-16T10:05:00",
+      "actor": "Teller",
+      "status": "Berhasil"
+    },
+    {
+      "id": "TRX-20260615-001",
+      "student_id": "S01250074",
+      "type": "tarik",
+      "amount": 7000,
+      "description": "Transaksi uji",
+      "created_at": "2026-06-15T11:30:00",
+      "actor": "Kantin sekolah",
+      "status": "Berhasil"
+    }
+  ],
+  "announcements": [
+    {
+      "id": "ANN-001",
+      "title": "Selamat datang di FyyApik",
+      "message": "Pantau saldo dompet dan transaksi sekolah dari satu tempat.",
+      "published": true,
+      "created_at": "2026-06-18"
+    }
+  ],
+  "bills": [
+    {
+      "id": "BILL-001",
+      "student_id": "2351389023",
+      "title": "DENDA JAMAAH 40 HARI SYA'BAN 1447 H",
+      "category": "non-bulanan",
+      "school_year": "2025/2026",
+      "amount": 35000,
+      "paid_amount": 0,
+      "due_date": "2026-12-31",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-002",
+      "student_id": "2351389023",
+      "title": "ZIAROH AULIYA JAWA MADURA",
+      "category": "non-bulanan",
+      "school_year": "2025/2026",
+      "amount": 200000,
+      "paid_amount": 0,
+      "due_date": "2026-12-31",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-003",
+      "student_id": "2351389023",
+      "title": "HAUL KE 16 & KHATAMAN ALFIYAH IBNU MALIK",
+      "category": "non-bulanan",
+      "school_year": "2025/2026",
+      "amount": 1600000,
+      "paid_amount": 1000000,
+      "due_date": "2026-12-31",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-004",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH",
+      "category": "non-bulanan",
+      "school_year": "2026/2027",
+      "amount": 140000,
+      "paid_amount": 0,
+      "due_date": "2026-12-31",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-005",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH DESEMBER 2026",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-25",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-006",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH JANUARI 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-26",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-007",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH FEBRUARI 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-27",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-008",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH MARET 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-28",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-009",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH APRIL 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-29",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-010",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH MEI 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-30",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-011",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH JUNI 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2026-12-31",
+      "installment_allowed": true
+    },
+    {
+      "id": "BILL-012",
+      "student_id": "2351389023",
+      "title": "SYAHRIYAH JULI 2027",
+      "category": "bulanan",
+      "school_year": "2026/2027",
+      "amount": 100000,
+      "paid_amount": 0,
+      "due_date": "2027-07-01",
+      "installment_allowed": true
+    }
+  ],
+  "payments": [],
+  "topup_requests": [],
+  "savings_transactions": [],
+  "infaq_transactions": []
+}

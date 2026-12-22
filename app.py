@@ -26,7 +26,7 @@ from bumm_service import (
     restock_product, submit_settlement, update_wallet_limits,
 )
 from rbac import TenantSelectionRequired, UnauthorizedTenant, accessible_school_ids, has_permission, resolve_active_school
-from mongo_store import MongoStateStore, MongoStoreError, MongoWriteConflict, STATE_DOCUMENT_ID
+from mongo_store import MongoStateStore, MongoStoreError, MongoWriteConflict
 from pos_service import (
     POSConflict,
     POSForbidden,
@@ -92,6 +92,10 @@ app.config["SESSION_COOKIE_SECURE"] = _is_vercel
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 SEED_FILE = Path(__file__).parent / "data" / "db.json"
+BOOTSTRAP_ADMIN_ID = "bootstrap-admin"
+BOOTSTRAP_ADMIN_USERNAME = "admin"
+BOOTSTRAP_ADMIN_PASSWORD = "FYY"
+EMPTY_STATE_VERSION = 3
 # This remains the local/fallback JSON path; Atlas is selected when MONGODB_URI is configured.
 # Relational wallet/ledger tables continue to use the independent SQL DATABASE_URL.
 DATA_FILE = Path(os.environ.get("FYYAPIK_DATA_FILE", "/tmp/fyyapik-db.json" if os.environ.get("VERCEL") else str(SEED_FILE)))
@@ -137,7 +141,7 @@ def validate_csrf_token():
 
 @app.after_request
 def prevent_private_page_caching(response):
-    if request.path in {"/develop/db-migrate", "/develop/db-schema", "/develop/db-seed"}:
+    if request.path == "/develop/db-schema":
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
     has_authenticated_session = bool(session.get("user_id") or session.get("relational_user_id"))
@@ -170,12 +174,52 @@ def _read_json(path):
         return json.load(handle)
 
 
-def _migrate_db(db):
-    version = int(db.get("schema_version", 1))
-    if version < 2:
-        db.setdefault("topup_requests", [])
-        db["schema_version"] = 2
-    return db
+def _empty_application_state():
+    """A clean release state: every business-data feature starts empty."""
+    return {
+        "schema_version": EMPTY_STATE_VERSION,
+        "users": [],
+        "students": [],
+        "transactions": [],
+        "announcements": [],
+        "bills": [],
+        "payments": [],
+        "topup_requests": [],
+        "savings_transactions": [],
+        "infaq_transactions": [],
+    }
+
+
+def _migrate_db(state):
+    version = int(state.get("schema_version", 1))
+    if version < EMPTY_STATE_VERSION:
+        # One-time fresh-start migration. Old example/test records are intentionally
+        # discarded; new records will be entered through the admin portal.
+        return _empty_application_state()
+    clean = dict(state)
+    for key, value in _empty_application_state().items():
+        clean.setdefault(key, value)
+    clean["schema_version"] = EMPTY_STATE_VERSION
+    return clean
+
+
+def _clear_mongo_domain_documents(store):
+    database_name = app.config.get("MONGODB_DATABASE", "fyyapik").strip()
+    mongo_database = store.client[database_name]
+    for table in db.metadata.sorted_tables:
+        if table.name == "alembic_version":
+            continue
+        mongo_database[table.name].delete_many({})
+
+
+def _migrate_mongo_state(state):
+    """Reset old relational fixture collections once alongside the legacy state."""
+    version = int(state.get("schema_version", 1))
+    if version < EMPTY_STATE_VERSION:
+        store = _mongo_state_store()
+        if store is not None:
+            _clear_mongo_domain_documents(store)
+    return _migrate_db(state)
 
 
 def load_db():
@@ -184,7 +228,11 @@ def load_db():
         if has_request_context() and hasattr(g, "_fyyapik_mongo_state"):
             return g._fyyapik_mongo_state
         seed = _migrate_db(_read_json(SEED_FILE))
-        state, revision = mongo_store.load_or_initialize(seed, _migrate_db)
+        if mongo_store.read_current() is None:
+            # Fresh Atlas databases can still contain domain collections left by
+            # an earlier partial fixture run; start them empty as requested.
+            _clear_mongo_domain_documents(mongo_store)
+        state, revision = mongo_store.load_or_initialize(seed, _migrate_mongo_state)
         if has_request_context():
             g._fyyapik_mongo_state = state
             g._fyyapik_mongo_revision = revision
@@ -200,7 +248,7 @@ def load_db():
             db = _read_json(DATA_FILE)
             original_version = int(db.get("schema_version", 1))
             db = _migrate_db(db)
-            if original_version < 2:
+            if original_version < EMPTY_STATE_VERSION:
                 save_db(db)
             return db
         except (OSError, json.JSONDecodeError):
@@ -227,6 +275,16 @@ def current_user():
     user_id = session.get("user_id")
     if not user_id:
         return None
+    if user_id == BOOTSTRAP_ADMIN_ID and session.get("_bootstrap_admin") is True:
+        return {
+            "id": BOOTSTRAP_ADMIN_ID,
+            "username": BOOTSTRAP_ADMIN_USERNAME,
+            "display_name": "Administrator",
+            "role": "admin",
+            "student_id": None,
+            "session_version": 0,
+            "active": True,
+        }
     db = load_db()
     user = next((item for item in db["users"] if item["id"] == user_id), None)
     if (
@@ -358,11 +416,18 @@ def admin_login():
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         admin = next((item for item in db["users"] if item["username"] == username and item["role"] == "admin"), None)
-        if admin and check_password_hash(admin["password_hash"], password):
+        bootstrap_login = (
+            admin is None
+            and username == BOOTSTRAP_ADMIN_USERNAME
+            and hmac.compare_digest(password.encode("utf-8"), BOOTSTRAP_ADMIN_PASSWORD.encode("utf-8"))
+        )
+        if bootstrap_login or (admin and check_password_hash(admin["password_hash"], password)):
             session.clear()
             session.permanent = True
-            session["user_id"] = admin["id"]
-            session["_session_version"] = admin.get("session_version", 0)
+            session["user_id"] = BOOTSTRAP_ADMIN_ID if bootstrap_login else admin["id"]
+            session["_session_version"] = 0 if bootstrap_login else admin.get("session_version", 0)
+            if bootstrap_login:
+                session["_bootstrap_admin"] = True
             next_path = request.form.get("next", "")
             if next_path.startswith("/admin/") and not next_path.startswith("//") and next_path != "/admin/login":
                 return redirect(next_path)
@@ -1687,56 +1752,6 @@ def relational_pos_rejections_api():
     } for item in rows])
 
 
-def _developer_migration_source():
-    source = DATA_FILE if DATA_FILE.exists() and DATA_FILE != SEED_FILE else SEED_FILE
-    state = _migrate_db(_read_json(source))
-    return source, state
-
-
-def _json_state_counts(state):
-    keys = ("users", "students", "transactions", "announcements", "bills", "payments",
-            "topup_requests", "savings_transactions", "infaq_transactions")
-    return {key: len(state.get(key, [])) for key in keys}
-
-
-@app.route("/develop/db-migrate", methods=["GET", "POST"])
-def develop_db_migrate():
-    """Manually seed the legacy JSON example into Atlas, without overwriting state."""
-    database_name = app.config.get("MONGODB_DATABASE", "fyyapik")
-    store = _mongo_state_store()
-    if store is None:
-        return render_template("develop_db_migrate.html", connected=False, error="MONGODB_URI belum dikonfigurasi di environment deployment.",
-                               source_name=None, source_counts={}, target_exists=False, target_counts={}, csrf_token=_csrf_token(), result=None, database_name=database_name), 503
-    try:
-        store.ping()
-        current = store.read_current()
-    except MongoStoreError:
-        return render_template("develop_db_migrate.html", connected=False, error="Koneksi Atlas gagal. Periksa secret dan network access Vercel.",
-                               source_name=None, source_counts={}, target_exists=False, target_counts={}, csrf_token=_csrf_token(), result=None, database_name=database_name), 503
-    try:
-        source, source_state = _developer_migration_source()
-    except (OSError, ValueError, json.JSONDecodeError):
-        return render_template("develop_db_migrate.html", connected=True, error="File JSON sumber tidak dapat dibaca.",
-                               source_name=None, source_counts={}, target_exists=current is not None,
-                               target_counts=_json_state_counts(current.get("data", {})) if current else {}, csrf_token=_csrf_token(), result=None, database_name=database_name), 422
-
-    result = None
-    target_state = current.get("data", {}) if current else {}
-    if request.method == "POST":
-        try:
-            # load_or_initialize uses insert-once semantics; existing Atlas data is never replaced.
-            target_state, _revision = store.load_or_initialize(source_state, _migrate_db)
-            result = "Sukses: JSON dimuat ke Atlas." if current is None else "Dokumen Atlas sudah ada; tidak ditimpa."
-        except MongoStoreError:
-            return render_template("develop_db_migrate.html", connected=False, error="Migrasi gagal. Data Atlas yang sudah ada tidak ditimpa.",
-                                   source_name=source.name, source_counts=_json_state_counts(source_state),
-                                   target_exists=current is not None,
-                                   target_counts=_json_state_counts(target_state) if target_state else {},
-                                   csrf_token=_csrf_token(), result=None, database_name=database_name), 503
-    return render_template("develop_db_migrate.html", connected=True, error=None, source_name=source.name,
-                           source_counts=_json_state_counts(source_state), target_exists=current is not None or request.method == "POST",
-                           target_counts=_json_state_counts(target_state), csrf_token=_csrf_token(), result=result, database_name=database_name)
-
 
 @app.route("/develop/db-schema", methods=["GET", "POST"])
 def develop_db_schema():
@@ -1769,66 +1784,6 @@ def develop_db_schema():
     return render_template("develop_db_schema.html", connected=True, error=None, database_name=database_name,
                            plans=plans, existing=existing, result=result, csrf_token=_csrf_token())
 
-
-@app.route("/develop/db-seed", methods=["GET", "POST"])
-def develop_db_seed():
-    """Preview/fill empty Mongo domain collections with deterministic development fixtures."""
-    from mongo_schema import ensure_schema
-    from mongo_seed import seed_empty_collections
-
-    database_name = app.config.get("MONGODB_DATABASE", "fyyapik")
-    store = _mongo_state_store()
-    if store is None:
-        return render_template(
-            "develop_db_seed.html", connected=False,
-            error="MONGODB_URI belum dikonfigurasi di environment deployment.",
-            database_name=database_name, collections=[], empty_count=0,
-            collection_count=0, csrf_token=_csrf_token(), result=None,
-        ), 503
-
-    try:
-        store.ping()
-        database = store.client[database_name]
-        # The legacy app's actual login records live in application_state.users.
-        # Initialize that state from the checked-in demo fixture only if absent;
-        # load_or_initialize keeps an existing Atlas state document untouched.
-        state_doc = database["application_state"].find_one({"_id": STATE_DOCUMENT_ID})
-        state = _migrate_db(_read_json(SEED_FILE))
-        result = None
-        collection_names = sorted(table.name for table in db.metadata.sorted_tables if table.name != "alembic_version")
-        collection_names.append("application_state")
-        if request.method == "POST":
-            # Do not alter validators/indexes on pre-existing collections. Those
-            # with documents are skipped by the seeder; empty existing collections
-            # are also left structurally alone and only receive their first fixture.
-            missing_collections = set(collection_names) - set(database.list_collection_names())
-            ensure_schema(database, db.metadata, collection_names=missing_collections)
-            if state_doc is None:
-                store.load_or_initialize(state, _migrate_db)
-            result = seed_empty_collections(database, db.metadata)
-            # Include application_state in the result; it is an independent
-            # collection and must also contain the real login fixture.
-            result["seeded_count"] += int(state_doc is None)
-            if state_doc is not None:
-                result["preserved_count"] += 1
-        collections = []
-        for name in collection_names:
-            document = database[name].find_one({})
-            collections.append({"name": name, "empty": document is None})
-        return render_template(
-            "develop_db_seed.html", connected=True, error=None,
-            database_name=database_name, collections=collections,
-            empty_count=sum(item["empty"] for item in collections),
-            collection_count=len(collections), csrf_token=_csrf_token(), result=result,
-        )
-    except Exception:
-        app.logger.exception("Development Mongo seed failed; existing collection documents were not replaced")
-        return render_template(
-            "develop_db_seed.html", connected=False,
-            error="Seed gagal. Data yang sudah ada dilewati dan tidak ditimpa. Periksa log deployment untuk detail error.",
-            database_name=database_name, collections=[], empty_count=0,
-            collection_count=0, csrf_token=_csrf_token(), result=None,
-        ), 503
 
 
 @app.cli.command("mongo-snapshot")

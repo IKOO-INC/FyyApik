@@ -18,5 +18,4 @@
     {% for plan in plans %}<tr><td><code>{{ plan.name }}</code></td><td>{{ plan.validator['$jsonSchema'].required|join(', ') or '—' }}</td><td>{{ plan.indexes|length }}</td><td>{% if plan.name in existing %}sudah ada / dijaga{% else %}akan dibuat{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>
   <form method="post" action="{{ url_for('develop_db_schema') }}" style="margin-top:20px"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button class="button" type="submit" {% if not connected %}disabled{% endif %}>Buat / pastikan skema MongoDB</button></form>
-  <p class="muted" style="margin-top:18px"><a href="{{ url_for('develop_db_migrate') }}">Lihat migrasi state JSON</a></p>
 </main></body></html>

@@ -33,6 +33,11 @@ class MemoryCollection:
         self.documents[document["_id"]] = document
         return deepcopy(document)
 
+    def delete_many(self, _query):
+        count = len(self.documents)
+        self.documents.clear()
+        return type("DeleteResult", (), {"deleted_count": count})()
+
 
 class MemoryDatabase:
     def __init__(self, collection):
