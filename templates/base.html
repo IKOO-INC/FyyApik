@@ -49,39 +49,35 @@
         <a class="side-link {{ 'active' if active == 'admin_finance' else '' }}" href="/admin/keuangan"><i class="fa-solid fa-file-invoice-dollar"></i><span>Tagihan & SPP</span></a>
         <a class="side-link {{ 'active' if active == 'bumm_operations_page' else '' }}" href="{{ url_for('bumm_operations_page') }}"><i class="fa-solid fa-store"></i><span>BUMM · Unit Usaha</span></a>
         {% set suite_active = active == 'admin_feature_suite' %}
-        <div class="side-group {{ 'group-active' if suite_active else '' }}">
-          <button class="side-link side-group-toggle {{ 'active' if suite_active else '' }}" type="button" data-nav-group="foundation-admin" aria-expanded="{{ 'true' if suite_active else 'false' }}"><i class="fa-solid fa-layer-group"></i><span>Pengelolaan yayasan</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
-          <div class="side-subnav {{ 'show' if suite_active else '' }}" data-subnav="foundation-admin">
-            <a class="side-sublink {{ 'active' if suite_active and module == 'overview' else '' }}" href="/admin/fitur?module=overview"><i class="fa-solid fa-house me-1"></i>Ringkasan admin</a>
-            {% set academic_modules = ('configuration', 'academic', 'kbm', 'attendance', 'library') %}
-            <div class="side-group {{ 'group-active' if suite_active and module in academic_modules else '' }}">
-              <button class="side-link side-group-toggle" type="button" data-nav-group="foundation-academic" aria-expanded="{{ 'true' if suite_active and module in academic_modules else 'false' }}"><i class="fa-solid fa-graduation-cap"></i><span>Akademik & KBM</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
-              <div class="side-subnav {{ 'show' if suite_active and module in academic_modules else '' }}" data-subnav="foundation-academic">
-                <a class="side-sublink {{ 'active' if suite_active and module == 'configuration' else '' }}" href="/admin/fitur?module=configuration">Profil & konfigurasi</a>
-                <a class="side-sublink {{ 'active' if suite_active and module == 'academic' else '' }}" href="/admin/fitur?module=academic">Kesiswaan & akademik</a>
-                <a class="side-sublink {{ 'active' if suite_active and module == 'kbm' else '' }}" href="/admin/fitur?module=kbm">Jurnal KBM</a>
-                <a class="side-sublink {{ 'active' if suite_active and module == 'attendance' else '' }}" href="/admin/fitur?module=attendance">Absensi & kegiatan</a>
-                <a class="side-sublink {{ 'active' if suite_active and module == 'library' else '' }}" href="/admin/fitur?module=library">Perpustakaan</a>
-              </div>
-            </div>
-            {% set finance_modules = ('wallet', 'finance', 'savings', 'reports') %}
-            <div class="side-group {{ 'group-active' if suite_active and module in finance_modules else '' }}">
-              <button class="side-link side-group-toggle" type="button" data-nav-group="foundation-finance" aria-expanded="{{ 'true' if suite_active and module in finance_modules else 'false' }}"><i class="fa-solid fa-wallet"></i><span>Keuangan & teller</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
-              <div class="side-subnav {{ 'show' if suite_active and module in finance_modules else '' }}" data-subnav="foundation-finance">
-                <a class="side-sublink {{ 'active' if suite_active and module == 'wallet' else '' }}" href="/admin/fitur?module=wallet">Dompet & transaksi</a>
-                <a class="side-sublink {{ 'active' if suite_active and module == 'finance' else '' }}" href="/admin/fitur?module=finance">Kas, bank & pengeluaran</a>
-                <a class="side-sublink {{ 'active' if suite_active and module == 'savings' else '' }}" href="/admin/fitur?module=savings">Tabungan</a>
-                <a class="side-sublink {{ 'active' if suite_active and module == 'reports' else '' }}" href="/admin/fitur?module=reports">Laporan & audit</a>
-              </div>
-            </div>
-            {% set operations_modules = ('staff', 'gallery') %}
-            <div class="side-group {{ 'group-active' if suite_active and module in operations_modules else '' }}">
-              <button class="side-link side-group-toggle" type="button" data-nav-group="foundation-operations" aria-expanded="{{ 'true' if suite_active and module in operations_modules else 'false' }}"><i class="fa-solid fa-gears"></i><span>Operasional</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
-              <div class="side-subnav {{ 'show' if suite_active and module in operations_modules else '' }}" data-subnav="foundation-operations">
-                <a class="side-sublink {{ 'active' if suite_active and module == 'staff' else '' }}" href="/admin/fitur?module=staff">Pengguna & pegawai</a>
-                <a class="side-sublink {{ 'active' if suite_active and module == 'gallery' else '' }}" href="/admin/fitur?module=gallery">Galeri & slider</a>
-              </div>
-            </div>
+        <a class="side-link {{ 'active' if suite_active and module != 'overview' else '' }}" href="/admin/fitur?module=overview"><i class="fa-solid fa-layer-group"></i><span>Pengelolaan yayasan</span></a>
+        <a class="side-link {{ 'active' if suite_active and module == 'overview' else '' }}" href="/admin/fitur?module=overview"><i class="fa-solid fa-house"></i><span>Ringkasan admin</span></a>
+        {% set academic_modules = ('configuration', 'academic', 'kbm', 'attendance', 'library') %}
+        <div class="side-group {{ 'group-active' if suite_active and module in academic_modules else '' }}">
+          <button class="side-link side-group-toggle" type="button" data-nav-group="foundation-academic" aria-expanded="{{ 'true' if suite_active and module in academic_modules else 'false' }}"><i class="fa-solid fa-graduation-cap"></i><span>Akademik & KBM</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
+          <div class="side-subnav {{ 'show' if suite_active and module in academic_modules else '' }}" data-subnav="foundation-academic">
+            <a class="side-sublink {{ 'active' if suite_active and module == 'configuration' else '' }}" href="/admin/fitur?module=configuration">Profil & konfigurasi</a>
+            <a class="side-sublink {{ 'active' if suite_active and module == 'academic' else '' }}" href="/admin/fitur?module=academic">Kesiswaan & akademik</a>
+            <a class="side-sublink {{ 'active' if suite_active and module == 'kbm' else '' }}" href="/admin/fitur?module=kbm">Jurnal KBM</a>
+            <a class="side-sublink {{ 'active' if suite_active and module == 'attendance' else '' }}" href="/admin/fitur?module=attendance">Absensi & kegiatan</a>
+            <a class="side-sublink {{ 'active' if suite_active and module == 'library' else '' }}" href="/admin/fitur?module=library">Perpustakaan</a>
+          </div>
+        </div>
+        {% set finance_modules = ('wallet', 'finance', 'savings', 'reports') %}
+        <div class="side-group {{ 'group-active' if suite_active and module in finance_modules else '' }}">
+          <button class="side-link side-group-toggle" type="button" data-nav-group="foundation-finance" aria-expanded="{{ 'true' if suite_active and module in finance_modules else 'false' }}"><i class="fa-solid fa-wallet"></i><span>Keuangan & teller</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
+          <div class="side-subnav {{ 'show' if suite_active and module in finance_modules else '' }}" data-subnav="foundation-finance">
+            <a class="side-sublink {{ 'active' if suite_active and module == 'wallet' else '' }}" href="/admin/fitur?module=wallet">Dompet & transaksi</a>
+            <a class="side-sublink {{ 'active' if suite_active and module == 'finance' else '' }}" href="/admin/fitur?module=finance">Kas, bank & pengeluaran</a>
+            <a class="side-sublink {{ 'active' if suite_active and module == 'savings' else '' }}" href="/admin/fitur?module=savings">Tabungan</a>
+            <a class="side-sublink {{ 'active' if suite_active and module == 'reports' else '' }}" href="/admin/fitur?module=reports">Laporan & audit</a>
+          </div>
+        </div>
+        {% set operations_modules = ('staff', 'gallery') %}
+        <div class="side-group {{ 'group-active' if suite_active and module in operations_modules else '' }}">
+          <button class="side-link side-group-toggle" type="button" data-nav-group="foundation-operations" aria-expanded="{{ 'true' if suite_active and module in operations_modules else 'false' }}"><i class="fa-solid fa-gears"></i><span>Operasional</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
+          <div class="side-subnav {{ 'show' if suite_active and module in operations_modules else '' }}" data-subnav="foundation-operations">
+            <a class="side-sublink {{ 'active' if suite_active and module == 'staff' else '' }}" href="/admin/fitur?module=staff">Pengguna & pegawai</a>
+            <a class="side-sublink {{ 'active' if suite_active and module == 'gallery' else '' }}" href="/admin/fitur?module=gallery">Galeri & slider</a>
           </div>
         </div>
       </section>

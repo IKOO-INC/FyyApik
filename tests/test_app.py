@@ -205,6 +205,15 @@ class PortalTests(unittest.TestCase):
         }, content_type="multipart/form-data")
         self.assertEqual(upload.status_code, 400)
 
+    def test_bumm_operations_is_admin_only_and_never_shows_a_second_login(self):
+        self.login(role="admin", username="admin", password="admin123")
+        response = self.client.get("/bumm/operations")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Akses administrator", response.data)
+        self.assertIn(b"Layanan data BUMM belum diaktifkan", response.data)
+        self.assertNotIn(b"Masuk ke Unit Usaha", response.data)
+        self.assertNotIn(b"login-form", response.data)
+
     def test_admin_suite_modules_are_grouped_in_sidebar_not_page_tabs(self):
         self.login(role="admin", username="admin", password="admin123")
         response = self.client.get("/admin/fitur?module=kbm")
@@ -225,6 +234,8 @@ class PortalTests(unittest.TestCase):
         self.assertIn(b"Akademik & KBM", response.data)
         self.assertIn(b"Keuangan & teller", response.data)
         self.assertIn(b"BUMM \xc2\xb7 Unit Usaha", response.data)
+        self.assertNotIn(b'data-nav-group="foundation-admin"', response.data)
+        self.assertLess(response.data.index(b"BUMM \xc2\xb7 Unit Usaha"), response.data.index(b"Pengelolaan yayasan"))
         self.assertIn(b"data-nav-group=\"foundation-operations\"", response.data)
         self.assertNotIn(b"Bumm Admin", response.data)
         self.assertNotIn(b'aria-label="Modul administrasi"', response.data)

@@ -91,10 +91,18 @@ class BUMMApiTests(unittest.TestCase):
         return client.post(path, json=payload, headers=headers)
 
     def test_bumm_client_and_tenant_scoped_unit_product_member_workflows(self):
+        denied = self.admin_client.get("/bumm/operations")
+        self.assertEqual(denied.status_code, 302)
+        self.assertIn("/admin/login", denied.location)
+        login_page = self.admin_client.get("/admin/login")
+        csrf = login_page.get_data(as_text=True).split('name="_csrf_token" value="', 1)[1].split('"', 1)[0]
+        self.admin_client.post("/admin/login", data={"username": "admin", "password": "FYY", "_csrf_token": csrf})
         operations = self.admin_client.get("/bumm/operations")
         self.assertEqual(operations.status_code, 200)
         self.assertIn(b"BUMM \xc2\xb7 Unit Usaha", operations.data)
-        self.assertIn(b"Masuk ke Unit Usaha", operations.data)
+        self.assertIn(b"Akses administrator", operations.data)
+        self.assertNotIn(b"Masuk ke Unit Usaha", operations.data)
+        self.assertNotIn(b"login-form", operations.data)
         self.assertNotIn(b"BUMM Client", operations.data)
         page = self.admin_client.get("/bumm/login")
         self.assertEqual(page.status_code, 200)

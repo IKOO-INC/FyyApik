@@ -2206,8 +2206,15 @@ def bumm_overview_api():
 
 
 @app.route("/bumm/operations")
+@login_required("admin")
 def bumm_operations_page():
-    return render_template("bumm_relational.html")
+    # BUMM is an admin-console feature; do not send administrators through a
+    # second, unrelated email/password prompt on the operations screen.
+    return render_template(
+        "bumm_relational.html",
+        admin_user=current_user(),
+        relational_api_enabled=bool(app.config.get("RELATIONAL_API_ENABLED", False)),
+    )
 
 
 @app.route("/bumm/receipt/<sale_id>")
