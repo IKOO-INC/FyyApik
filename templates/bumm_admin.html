@@ -1,9 +1,9 @@
 {% extends 'base.html' %}
-{% block title %}Bumm Admin · FyyApik{% endblock %}
-{% block breadcrumb %}Bumm Admin{% endblock %}
+{% block title %}BUMM Admin · FyyApik{% endblock %}
+{% block breadcrumb %}BUMM Admin{% endblock %}
 {% block content %}
 {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}{% for category, message in messages %}<div class="alert alert-{{ 'success' if category == 'success' else 'danger' }}" role="alert">{{ message }}</div>{% endfor %}{% endif %}{% endwith %}
-<div class="mb-4"><span class="badge text-bg-primary mb-2">ADMINISTRASI BUMM</span><h1 class="h2 fw-bold mb-1">Bumm Admin</h1><p class="text-secondary mb-0">Buat akun BUMM Client, pantau aktivitas dan saldo, lalu catat pencairan tanpa menghapus riwayat transaksi.</p></div>
+<div class="mb-4 d-flex flex-wrap justify-content-between align-items-end gap-3"><div><span class="badge text-bg-primary mb-2">ADMINISTRASI BUMM</span><h1 class="h2 fw-bold mb-1">BUMM Admin</h1><p class="text-secondary mb-0">Buat akun BUMM Client, pantau aktivitas dan saldo, lalu catat pencairan tanpa menghapus riwayat transaksi.</p></div><a class="btn btn-outline-primary" href="{{ url_for('bumm_login') }}"><i class="fa-solid fa-arrow-up-right-from-square me-2"></i>Buka Login BUMM Client</a></div>
 <div class="row g-3 mb-4">
   <div class="col-12 col-lg-4"><div class="card border-0 shadow-sm rounded-4 h-100"><div class="card-body p-4"><h2 class="h5 fw-bold">Buat akun BUMM Client</h2><p class="text-secondary small">Akun client terpisah dari akun admin portal.</p>
     <form method="post" action="{{ url_for('bumm_admin_create_client') }}">

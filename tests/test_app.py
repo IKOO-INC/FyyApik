@@ -205,14 +205,17 @@ class PortalTests(unittest.TestCase):
         }, content_type="multipart/form-data")
         self.assertEqual(upload.status_code, 400)
 
-    def test_bumm_operations_is_admin_only_and_never_shows_a_second_login(self):
+    def test_bumm_operations_is_admin_management_and_keeps_client_login(self):
         self.login(role="admin", username="admin", password="admin123")
         response = self.client.get("/bumm/operations")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Akses administrator", response.data)
-        self.assertIn(b"Layanan data BUMM belum diaktifkan", response.data)
+        self.assertIn(b"BUMM Admin", response.data)
+        self.assertIn(b"Buat akun BUMM Client", response.data)
+        self.assertIn(b"Buka Login BUMM Client", response.data)
         self.assertNotIn(b"Masuk ke Unit Usaha", response.data)
-        self.assertNotIn(b"login-form", response.data)
+        client_login = self.client.get("/bumm/login")
+        self.assertEqual(client_login.status_code, 200)
+        self.assertIn(b"Masuk sebagai BUMM Client", client_login.data)
 
     def test_admin_suite_modules_are_grouped_in_sidebar_not_page_tabs(self):
         self.login(role="admin", username="admin", password="admin123")

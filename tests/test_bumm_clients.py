@@ -42,7 +42,8 @@ class BUMMClientRoleTests(unittest.TestCase):
         self.login_admin()
         admin_page = self.admin.get("/bumm/admin")
         self.assertEqual(admin_page.status_code, 200)
-        self.assertIn(b"Bumm Admin", admin_page.data)
+        self.assertIn(b"BUMM Admin", admin_page.data)
+        self.assertIn(b"Buka Login BUMM Client", admin_page.data)
 
         create = self.admin.post("/bumm/admin/clients", data={
             "_csrf_token": self.csrf(admin_page),

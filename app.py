@@ -2000,9 +2000,7 @@ def bumm_record_sale():
     return redirect(url_for("bumm_client"))
 
 
-@app.route("/bumm/admin", methods=["GET"])
-@login_required(role="admin")
-def bumm_admin_page():
+def _render_bumm_admin():
     state = load_db()
     clients = sorted(state.get("bumm_clients", []), key=lambda item: item.get("created_at", ""), reverse=True)
     transactions = sorted(state.get("bumm_transactions", []), key=lambda item: item.get("created_at", ""), reverse=True)
@@ -2011,6 +2009,12 @@ def bumm_admin_page():
         client_id = transaction.get("client_id")
         totals[client_id] = totals.get(client_id, 0) + int(transaction.get("amount_rupiah", 0))
     return render_template("bumm_admin.html", clients=clients, transactions=transactions[:100], balances=totals)
+
+
+@app.route("/bumm/admin", methods=["GET"])
+@login_required(role="admin")
+def bumm_admin_page():
+    return _render_bumm_admin()
 
 
 @app.route("/bumm/admin/clients", methods=["POST"])
@@ -2208,13 +2212,9 @@ def bumm_overview_api():
 @app.route("/bumm/operations")
 @login_required("admin")
 def bumm_operations_page():
-    # BUMM is an admin-console feature; do not send administrators through a
-    # second, unrelated email/password prompt on the operations screen.
-    return render_template(
-        "bumm_relational.html",
-        admin_user=current_user(),
-        relational_api_enabled=bool(app.config.get("RELATIONAL_API_ENABLED", False)),
-    )
+    # The admin-side BUMM screen manages BUMM Client accounts and their activity.
+    # Client sign-in remains a separate, public route at /bumm/login.
+    return _render_bumm_admin()
 
 
 @app.route("/bumm/receipt/<sale_id>")
