@@ -94,19 +94,6 @@
     }
   });
 
-  const themeButton = document.getElementById('themeToggle');
-  const setTheme = dark => {
-    document.body.classList.toggle('dark', dark);
-    if (themeButton) {
-      themeButton.innerHTML = `<i class="fa-regular ${dark ? 'fa-sun' : 'fa-moon'}"></i>`;
-      themeButton.setAttribute('aria-label', dark ? 'Aktifkan tema terang' : 'Aktifkan tema gelap');
-      themeButton.title = dark ? 'Tema terang' : 'Tema gelap';
-    }
-    try { localStorage.setItem('fyyapik-theme', dark ? 'dark' : 'light'); } catch (_) {}
-  };
-  try { setTheme(localStorage.getItem('fyyapik-theme') === 'dark'); } catch (_) { setTheme(false); }
-  themeButton?.addEventListener('click', () => setTheme(!document.body.classList.contains('dark')));
-
   document.getElementById('fullscreenToggle')?.addEventListener('click', async () => {
     try {
       if (!document.fullscreenElement) await document.documentElement.requestFullscreen();

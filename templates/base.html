@@ -9,7 +9,8 @@
   <link href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='vendor/fontawesome/css/all.min.css') }}" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=20261221-9">
-  <link rel="stylesheet" href="{{ url_for('static', filename='portal.css') }}?v=20261221-5">
+  <link rel="stylesheet" href="{{ url_for('static', filename='portal.css') }}?v=20261221-6">
+  <link rel="stylesheet" href="{{ url_for('static', filename='ui-polish.css') }}?v=20261221-1">
 </head>
 <body>
 <div class="app-shell" id="appShell">
@@ -83,7 +84,6 @@
       </div>
       <div class="topbar-actions">
         <button class="icon-action d-none d-md-grid" id="fullscreenToggle" type="button" title="Layar penuh" aria-label="Layar penuh"><i class="fa-solid fa-expand"></i></button>
-        <button class="icon-action" id="themeToggle" type="button" title="Ganti tema" aria-label="Ganti tema"><i class="fa-regular fa-moon"></i></button>
         {% if current_user %}<a class="icon-action notification-action" href="{{ '/admin/topup' if current_user.role == 'admin' else '/siswa/notifications' }}" title="{{ 'Verifikasi isi saldo' if current_user.role == 'admin' else 'Informasi sekolah' }}" aria-label="{{ 'Verifikasi isi saldo' if current_user.role == 'admin' else 'Informasi sekolah' }}"><i class="fa-regular fa-bell"></i></a>{% endif %}
         {% if current_user %}<a class="user-menu" href="{{ '/admin/dasboard' if current_user.role == 'admin' else '/siswa/dasboard' }}" aria-label="Dashboard akun"><span class="user-avatar">{{ current_user.display_name[:1] }}</span><span class="user-meta"><strong>{{ current_user.display_name }}</strong><small>{{ 'Admin instansi sekolah' if current_user.role == 'admin' else 'Siswa / Nasabah' }}</small></span></a><form action="/logout" method="post" class="logout-form"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}"><button class="icon-action" type="submit" title="Keluar" aria-label="Keluar"><i class="fa-solid fa-right-from-bracket"></i></button></form>{% else %}<a class="btn btn-sm btn-success me-2" href="/">Login Siswa</a><a class="btn btn-sm btn-primary" href="/admin/login">Login Admin</a>{% endif %}
       </div>

@@ -71,11 +71,20 @@ class PortalTests(unittest.TestCase):
         home = self.client.get("/")
         self.assertEqual(home.status_code, 200)
         self.assertIn(b"PORTAL SISWA / NASABAH", home.data)
-        for path in ("/static/style.css", "/static/portal.css", "/static/app.js", "/static/student.css"):
+        for path in ("/static/style.css", "/static/portal.css", "/static/ui-polish.css", "/static/app.js", "/static/student.css"):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 response.close()
+
+    def test_admin_uses_polished_light_theme_without_dark_mode_control(self):
+        self.login(role="admin", username="admin", password="admin123")
+        dashboard = self.client.get("/admin/dasboard")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn(b"ui-polish.css", dashboard.data)
+        self.assertNotIn(b"themeToggle", dashboard.data)
+        self.assertNotIn(b"themeToggle", Path("public/static/app.js").read_bytes())
+        self.assertNotIn(b"body.dark", Path("public/static/style.css").read_bytes())
 
     def test_siswa_is_nasabah_and_home_routes_share_the_same_portal(self):
         response = self.login()
