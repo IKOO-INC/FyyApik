@@ -8,7 +8,7 @@ import secrets
 import threading
 import uuid
 
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
 from flask_migrate import Migrate
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from werkzeug.security import check_password_hash
 
 from database import BusinessUnit, BusinessUnitMembership, PurchaseAttempt, School, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
 from rbac import TenantSelectionRequired, UnauthorizedTenant, accessible_school_ids, has_permission, resolve_active_school
+from mongo_store import MongoStateStore, MongoStoreError, MongoWriteConflict
 from pos_service import (
     POSConflict,
     POSForbidden,
@@ -50,6 +51,8 @@ if _database_url.startswith("postgres://"):
 elif _database_url.startswith("postgresql://") and "+" not in _database_url.split(":", 1)[0]:
     _database_url = "postgresql+psycopg://" + _database_url[len("postgresql://"):]
 app.config["SQLALCHEMY_DATABASE_URI"] = _database_url
+app.config["MONGODB_URI"] = os.environ.get("MONGODB_URI", "").strip()
+app.config["MONGODB_DATABASE"] = os.environ.get("MONGODB_DATABASE", "fyyapik").strip()
 app.config["RELATIONAL_API_ENABLED"] = os.environ.get("FYYAPIK_RELATIONAL_API_ENABLED", "").lower() in {"1", "true", "yes"}
 # Simulator payments are deliberately restricted to local/dev environments.
 app.config["POS_SIMULATOR_ENABLED"] = (
@@ -68,10 +71,24 @@ app.config["SESSION_COOKIE_SECURE"] = _is_vercel
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 SEED_FILE = Path(__file__).parent / "data" / "db.json"
-# Vercel functions are ephemeral/read-only; /tmp permits a demo write during a warm instance.
-# For a persistent live database, replace this JSON prototype with Postgres/Supabase.
+# This remains the local/fallback JSON path; Atlas is selected when MONGODB_URI is configured.
+# Relational wallet/ledger tables continue to use the independent SQL DATABASE_URL.
 DATA_FILE = Path(os.environ.get("FYYAPIK_DATA_FILE", "/tmp/fyyapik-db.json" if os.environ.get("VERCEL") else str(SEED_FILE)))
 _DB_LOCK = threading.RLock()
+_MONGO_STORES = {}
+_MONGO_STORES_LOCK = threading.RLock()
+
+
+def _mongo_state_store():
+    uri = app.config.get("MONGODB_URI", "").strip()
+    if not uri:
+        return None
+    database_name = app.config.get("MONGODB_DATABASE", "fyyapik").strip()
+    key = (uri, database_name)
+    with _MONGO_STORES_LOCK:
+        if key not in _MONGO_STORES:
+            _MONGO_STORES[key] = MongoStateStore(uri, database_name)
+        return _MONGO_STORES[key]
 
 
 def _csrf_token():
@@ -108,6 +125,22 @@ def prevent_private_page_caching(response):
     return response
 
 
+@app.errorhandler(MongoWriteConflict)
+def handle_mongo_write_conflict(_error):
+    message = "Data berubah karena permintaan lain. Muat ulang halaman lalu coba kembali."
+    if request.is_json:
+        return jsonify(error=message), 409
+    return message, 409
+
+
+@app.errorhandler(MongoStoreError)
+def handle_mongo_store_error(_error):
+    message = "Penyimpanan Atlas tidak tersedia. Data belum disimpan; coba lagi nanti."
+    if request.is_json:
+        return jsonify(error=message), 503
+    return message, 503
+
+
 def _read_json(path):
     with path.open("r", encoding="utf-8") as handle:
         return json.load(handle)
@@ -122,6 +155,16 @@ def _migrate_db(db):
 
 
 def load_db():
+    mongo_store = _mongo_state_store()
+    if mongo_store is not None:
+        if has_request_context() and hasattr(g, "_fyyapik_mongo_state"):
+            return g._fyyapik_mongo_state
+        seed = _migrate_db(_read_json(SEED_FILE))
+        state, revision = mongo_store.load_or_initialize(seed, _migrate_db)
+        if has_request_context():
+            g._fyyapik_mongo_state = state
+            g._fyyapik_mongo_revision = revision
+        return state
     with _DB_LOCK:
         if not DATA_FILE.exists():
             DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -141,6 +184,14 @@ def load_db():
 
 
 def save_db(db):
+    mongo_store = _mongo_state_store()
+    if mongo_store is not None:
+        expected_revision = getattr(g, "_fyyapik_mongo_revision", None) if has_request_context() else None
+        revision = mongo_store.save(db, expected_revision)
+        if has_request_context():
+            g._fyyapik_mongo_state = db
+            g._fyyapik_mongo_revision = revision
+        return
     with _DB_LOCK:
         DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
         temporary = DATA_FILE.with_suffix(DATA_FILE.suffix + ".tmp")
