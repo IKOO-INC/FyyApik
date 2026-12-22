@@ -202,6 +202,26 @@ class PortalTests(unittest.TestCase):
         }, content_type="multipart/form-data")
         self.assertEqual(upload.status_code, 400)
 
+    def test_admin_suite_modules_are_grouped_in_sidebar_not_page_tabs(self):
+        self.login(role="admin", username="admin", password="admin123")
+        response = self.client.get("/admin/fitur?module=kbm")
+        self.assertEqual(response.status_code, 200)
+        for href in (
+            b'/admin/fitur?module=overview', b'/admin/fitur?module=configuration',
+            b'/admin/fitur?module=academic', b'/admin/fitur?module=kbm',
+            b'/admin/fitur?module=attendance', b'/admin/fitur?module=library',
+            b'/admin/fitur?module=wallet', b'/admin/fitur?module=finance',
+            b'/admin/fitur?module=savings', b'/admin/fitur?module=reports',
+            b'/admin/fitur?module=staff', b'/admin/fitur?module=bumm',
+            b'/admin/fitur?module=gallery',
+        ):
+            with self.subTest(href=href):
+                self.assertIn(href, response.data)
+        self.assertIn(b"Akademik & KBM", response.data)
+        self.assertIn(b"Keuangan & teller", response.data)
+        self.assertIn(b"data-nav-group=\"school-operations\"", response.data)
+        self.assertNotIn(b'aria-label="Modul administrasi"', response.data)
+
     def test_cloudinary_upload_returns_validated_secure_url_and_is_persisted(self):
         self.login(role="admin", username="admin", password="admin123")
         content = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
