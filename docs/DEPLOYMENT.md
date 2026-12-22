@@ -7,7 +7,9 @@ The legacy application-state store can optionally use MongoDB Atlas through PyMo
 
 The optional Mongo adapter seeds its single `application_state` document from the repository's demo JSON only when that document does not exist. It does not import or merge local JSON edits. Request writes use revision compare-and-swap to prevent concurrent requests from silently overwriting each other; a conflict returns HTTP 409. This single-document legacy store has MongoDB's 16 MB document limit and is **not** the production financial ledger or a replacement for the relational schema.
 
-## Relational foundation setup (not yet the portal runtime)
+## Relational setup for BUMM Client (incremental, gated)
+
+The new `/bumm` interface uses the relational schema and remains separate from legacy JSON admin pages. The API is disabled by default. Enabling it against a disposable SQLite database is suitable only for local UI checks; do not enable it for live financial use without PostgreSQL validation, backups, production migration review, and a tested rollback/forward-fix plan. POS simulator stays forcibly disabled on Vercel.
 1. Provision PostgreSQL in a reviewed environment; credentials remain in secret storage.
 2. Set `DATABASE_URL` as a sensitive environment variable (PostgreSQL URL; Psycopg 3 driver).
 3. Install requirements and run `flask --app app db upgrade` in the controlled deployment step.

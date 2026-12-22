@@ -1,20 +1,28 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 import hmac
 import json
 import os
 from pathlib import Path
 import secrets
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import threading
 import uuid
 
 from flask import Flask, abort, flash, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
 from flask_migrate import Migrate
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from werkzeug.security import check_password_hash
 
-from database import BusinessUnit, BusinessUnitMembership, PurchaseAttempt, School, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
+from database import BusinessUnit, BusinessUnitMembership, InventoryMovement, JournalEntry, LedgerAccount, Organization, OrganizationMembership, Product, PurchaseAttempt, SalesItem, SalesTransaction, School, SettlementRequest, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
+from bumm_service import (
+    BUMMConflict, BUMMForbidden, BUMMInvalid, BUMMLedgerError, BUMMNotFound,
+    add_business_unit_member, available_settlement_minor, create_business_unit,
+    create_product, get_wallet_limits, mark_settlement_paid, resolve_settlement,
+    restock_product, submit_settlement, update_wallet_limits,
+)
 from rbac import TenantSelectionRequired, UnauthorizedTenant, accessible_school_ids, has_permission, resolve_active_school
 from mongo_store import MongoStateStore, MongoStoreError, MongoWriteConflict
 from pos_service import (
@@ -1022,6 +1030,313 @@ def relational_admin_topup_resolve_api(request_id, action):
     except WalletWorkflowError:
         return _relational_api_error("Unable to process top-up request", 400)
     return jsonify(id=record.id, reference=record.reference, status=record.status), 200
+
+
+@app.route("/bumm")
+def bumm_client():
+    return render_template("bumm.html")
+
+
+def _bumm_error_response(exc):
+    if isinstance(exc, BUMMForbidden):
+        return _relational_api_error(str(exc), 403)
+    if isinstance(exc, BUMMNotFound):
+        return _relational_api_error(str(exc), 404)
+    if isinstance(exc, BUMMConflict):
+        return _relational_api_error(str(exc), 409)
+    if isinstance(exc, BUMMInvalid):
+        return _relational_api_error(str(exc), 400)
+    if isinstance(exc, BUMMLedgerError):
+        return _relational_api_error(str(exc), 503)
+    return _relational_api_error("BUMM request could not be processed", 400)
+
+
+def _bumm_unit_access(user_id, school_id, unit_id, *, roles=None):
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        unit = sql_session.execute(select(BusinessUnit).where(
+            BusinessUnit.id == unit_id,
+            BusinessUnit.school_id == school_id,
+            BusinessUnit.status == "active",
+        )).scalar_one_or_none()
+        if unit is None:
+            return None, None
+        membership = sql_session.execute(select(BusinessUnitMembership).where(
+            BusinessUnitMembership.school_id == school_id,
+            BusinessUnitMembership.business_unit_id == unit_id,
+            BusinessUnitMembership.user_id == user_id,
+            BusinessUnitMembership.status == "active",
+        )).scalar_one_or_none()
+        if membership:
+            return unit, membership.role
+        if has_permission(user_id, school_id, "business_units.read"):
+            return unit, "foundation"
+        return None, None
+
+
+@app.route("/api/v1/bumm/overview", methods=["GET"])
+def bumm_overview_api():
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    if not has_permission(user.id, school_id, "business_units.read"):
+        return _relational_api_error("Permission denied", 403)
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        units = sql_session.execute(select(BusinessUnit).where(
+            BusinessUnit.school_id == school_id,
+            BusinessUnit.status == "active",
+        ).order_by(BusinessUnit.name)).scalars().all()
+        unit_ids = [unit.id for unit in units]
+        rows = sql_session.execute(select(SalesTransaction).where(
+            SalesTransaction.school_id == school_id,
+            SalesTransaction.business_unit_id.in_(unit_ids or ["__none__"]),
+            SalesTransaction.status == "posted",
+        ).order_by(SalesTransaction.created_at.desc()).limit(150)).scalars().all()
+        member_rows = sql_session.execute(select(BusinessUnitMembership).where(
+            BusinessUnitMembership.school_id == school_id,
+            BusinessUnitMembership.business_unit_id.in_(unit_ids or ["__none__"]),
+            BusinessUnitMembership.status == "active",
+        )).scalars().all()
+        products = sql_session.execute(select(Product).where(
+            Product.school_id == school_id,
+            Product.business_unit_id.in_(unit_ids or ["__none__"]),
+            Product.status == "active",
+        )).scalars().all()
+        school = sql_session.get(School, school_id)
+        organization_id = school.organization_id if school else None
+        manager_ids = {m.user_id for m in member_rows}
+        member_users = {u.id: u for u in sql_session.execute(select(User).where(User.id.in_(manager_ids or ["__none__"]))).scalars()}
+        try:
+            school_zone = ZoneInfo(school.timezone if school else "UTC")
+        except (ZoneInfoNotFoundError, ValueError):
+            school_zone = timezone.utc
+        local_today = datetime.now(school_zone).date()
+        start_local = datetime.combine(local_today, datetime.min.time(), tzinfo=school_zone)
+        end_local = datetime.combine(local_today + timedelta(days=1), datetime.min.time(), tzinfo=school_zone)
+        totals = dict(sql_session.execute(select(SalesTransaction.business_unit_id, func.coalesce(func.sum(SalesTransaction.amount_minor), 0)).where(
+            SalesTransaction.school_id == school_id,
+            SalesTransaction.business_unit_id.in_(unit_ids or ["__none__"]),
+            SalesTransaction.status == "posted",
+        ).group_by(SalesTransaction.business_unit_id)).all())
+        daily_units = dict(sql_session.execute(select(SalesTransaction.business_unit_id, func.coalesce(func.sum(SalesTransaction.amount_minor), 0)).where(
+            SalesTransaction.school_id == school_id,
+            SalesTransaction.business_unit_id.in_(unit_ids or ["__none__"]),
+            SalesTransaction.status == "posted",
+            SalesTransaction.created_at >= start_local.astimezone(timezone.utc),
+            SalesTransaction.created_at < end_local.astimezone(timezone.utc),
+        ).group_by(SalesTransaction.business_unit_id)).all())
+    return jsonify(
+        school={"id": school_id, "organization_id": organization_id},
+        can_manage=has_permission(user.id, school_id, "business_units.manage"),
+        can_manage_users=has_permission(user.id, school_id, "business_units.users.manage"),
+        can_review_settlements=has_permission(user.id, school_id, "business_units.settlement.approve"),
+        can_pay_settlements=has_permission(user.id, school_id, "business_units.settlement.pay"),
+        can_manage_limits=has_permission(user.id, school_id, "wallet.limits.manage"),
+        units=[{
+            "id": unit.id, "name": unit.name, "slug": unit.slug, "category": unit.category,
+            "pos_mode": unit.pos_mode, "status": unit.status,
+            "today_sales_minor": int(daily_units.get(unit.id, 0)),
+            "sales_minor": int(totals.get(unit.id, 0)),
+            "product_count": sum(1 for p in products if p.business_unit_id == unit.id),
+            "member_count": sum(1 for m in member_rows if m.business_unit_id == unit.id),
+            "current_role": next((m.role for m in member_rows if m.business_unit_id == unit.id and m.user_id == user.id), None),
+            "members": [{"id": m.id, "email": member_users[m.user_id].email, "name": member_users[m.user_id].full_name, "role": m.role} for m in member_rows if m.business_unit_id == unit.id and m.user_id in member_users],
+        } for unit in units],
+        recent_sales=[{
+            "reference": tx.reference, "business_unit_id": tx.business_unit_id,
+            "amount_minor": tx.amount_minor, "status": tx.status,
+            "created_at": tx.created_at.isoformat() if tx.created_at else None,
+        } for tx in rows[:30]],
+    )
+
+
+@app.route("/api/v1/bumm/units", methods=["POST"])
+def bumm_create_unit_api():
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    payload = request.get_json(silent=True) or {}
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        school = sql_session.get(School, school_id)
+        organization_id = school.organization_id if school else None
+    if not organization_id:
+        return _relational_api_error("Sekolah belum terhubung ke yayasan", 409)
+    try:
+        unit = create_business_unit(
+            organization_id=organization_id, school_id=school_id,
+            name=payload.get("name"), category=payload.get("category"),
+            pos_mode=payload.get("pos_mode"), created_by=user.id,
+            manager_email=payload.get("manager_email") or None,
+        )
+    except (BUMMForbidden, BUMMNotFound, BUMMConflict, BUMMInvalid) as exc:
+        return _bumm_error_response(exc)
+    except IntegrityError:
+        return _relational_api_error("Nama unit sudah digunakan di sekolah ini", 409)
+    return jsonify(id=unit.id, name=unit.name, slug=unit.slug), 201
+
+
+@app.route("/api/v1/bumm/units/<unit_id>/members", methods=["POST"])
+def bumm_add_member_api(unit_id):
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    payload = request.get_json(silent=True) or {}
+    try:
+        member = add_business_unit_member(
+            school_id=school_id, business_unit_id=unit_id, actor_user_id=user.id,
+            email=payload.get("email", ""), role=payload.get("role", "cashier"),
+        )
+    except (BUMMForbidden, BUMMNotFound, BUMMConflict, BUMMInvalid) as exc:
+        return _bumm_error_response(exc)
+    except IntegrityError:
+        return _relational_api_error("Keanggotaan unit berubah pada saat yang sama; muat ulang", 409)
+    return jsonify(id=member.id, user_id=member.user_id, role=member.role, status=member.status), 201
+
+
+@app.route("/api/v1/bumm/units/<unit_id>/products", methods=["GET", "POST"])
+def bumm_products_api(unit_id):
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    unit, _role = _bumm_unit_access(user.id, school_id, unit_id)
+    if unit is None:
+        return _relational_api_error("Unit usaha tidak ditemukan atau tidak dapat diakses", 404)
+    if request.method == "GET":
+        if not has_permission(user.id, school_id, "products.read") and _role not in {"admin", "manager", "inventory_staff", "foundation"}:
+            return _relational_api_error("Permission denied", 403)
+        with Session(db.engine, expire_on_commit=False) as sql_session:
+            rows = sql_session.execute(select(Product).where(
+                Product.school_id == school_id,
+                Product.business_unit_id == unit_id,
+            ).order_by(Product.name)).scalars().all()
+        return jsonify(products=[{
+            "id": p.id, "sku": p.sku, "barcode": p.barcode, "name": p.name,
+            "unit_price_minor": p.unit_price_minor, "stock_quantity": p.stock_quantity,
+            "status": p.status,
+        } for p in rows])
+    payload = request.get_json(silent=True) or {}
+    try:
+        product = create_product(
+            school_id=school_id, business_unit_id=unit_id, actor_user_id=user.id,
+            sku=payload.get("sku"), barcode=payload.get("barcode"), name=payload.get("name"),
+            unit_price_minor=payload.get("unit_price_minor"), stock_quantity=payload.get("stock_quantity", 0),
+        )
+    except (BUMMForbidden, BUMMNotFound, BUMMConflict, BUMMInvalid) as exc:
+        return _bumm_error_response(exc)
+    except IntegrityError:
+        return _relational_api_error("SKU atau barcode sudah digunakan di unit ini", 409)
+    return jsonify(id=product.id, name=product.name), 201
+
+
+@app.route("/api/v1/bumm/units/<unit_id>/products/<product_id>/restock", methods=["POST"])
+def bumm_restock_api(unit_id, product_id):
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    payload = request.get_json(silent=True) or {}
+    try:
+        product = restock_product(
+            school_id=school_id, business_unit_id=unit_id, product_id=product_id,
+            actor_user_id=user.id, quantity=payload.get("quantity"),
+        )
+    except (BUMMForbidden, BUMMNotFound, BUMMConflict, BUMMInvalid) as exc:
+        return _bumm_error_response(exc)
+    return jsonify(id=product.id, stock_quantity=product.stock_quantity)
+
+
+@app.route("/api/v1/bumm/units/<unit_id>/settlements", methods=["GET", "POST"])
+def bumm_settlements_api(unit_id):
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    unit, _role = _bumm_unit_access(user.id, school_id, unit_id)
+    if unit is None:
+        return _relational_api_error("Unit usaha tidak ditemukan atau tidak dapat diakses", 404)
+    if request.method == "POST":
+        payload = request.get_json(silent=True) or {}
+        try:
+            item = submit_settlement(
+                school_id=school_id, business_unit_id=unit_id, actor_user_id=user.id,
+                amount_minor=payload.get("amount_minor"),
+                idempotency_key=request.headers.get("Idempotency-Key", ""),
+            )
+        except (BUMMForbidden, BUMMNotFound, BUMMConflict, BUMMInvalid) as exc:
+            return _bumm_error_response(exc)
+        return jsonify(id=item.id, reference=item.reference, status=item.status, amount_minor=item.amount_minor), 201
+    if not has_permission(user.id, school_id, "business_units.read") and _role not in {"admin", "manager", "foundation"}:
+        return _relational_api_error("Permission denied", 403)
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        items = sql_session.execute(select(SettlementRequest).where(
+            SettlementRequest.school_id == school_id,
+            SettlementRequest.business_unit_id == unit_id,
+        ).order_by(SettlementRequest.created_at.desc()).limit(100)).scalars().all()
+        available = available_settlement_minor(school_id=school_id, business_unit_id=unit_id, session=sql_session)
+    return jsonify(available_minor=available, settlements=[{
+        "id": item.id, "reference": item.reference, "amount_minor": item.amount_minor,
+        "status": item.status, "decision_note": item.decision_note,
+        "payment_reference": item.payment_reference,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+    } for item in items])
+
+
+@app.route("/api/v1/bumm/settlements/<request_id>/<action>", methods=["POST"])
+def bumm_settlement_action_api(request_id, action):
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    payload = request.get_json(silent=True) or {}
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        school = sql_session.get(School, school_id)
+        organization_id = school.organization_id if school else None
+        item = sql_session.execute(select(SettlementRequest).where(
+            SettlementRequest.school_id == school_id,
+            SettlementRequest.id == request_id,
+        )).scalar_one_or_none()
+    if not organization_id or item is None:
+        return _relational_api_error("Settlement tidak ditemukan", 404)
+    try:
+        if action in {"approve", "reject"}:
+            result = resolve_settlement(
+                organization_id=organization_id, school_id=school_id,
+                request_id=request_id, actor_user_id=user.id,
+                approve=action == "approve", note=payload.get("note", ""),
+            )
+        elif action == "pay":
+            result = mark_settlement_paid(
+                organization_id=organization_id, school_id=school_id,
+                request_id=request_id, actor_user_id=user.id,
+                payment_reference=payload.get("payment_reference", ""),
+            )
+        else:
+            return _relational_api_error("Action tidak valid", 400)
+    except (BUMMForbidden, BUMMNotFound, BUMMConflict, BUMMInvalid, BUMMLedgerError) as exc:
+        return _bumm_error_response(exc)
+    return jsonify(id=result.id, reference=result.reference, status=result.status)
+
+
+@app.route("/api/v1/bumm/wallet-limits", methods=["GET", "POST"])
+def bumm_wallet_limits_api():
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    if request.method == "GET":
+        student_number = request.args.get("student_number", "")
+        if not student_number.strip():
+            return _relational_api_error("Nomor siswa wajib diisi", 400)
+        try:
+            return jsonify(get_wallet_limits(school_id=school_id, student_number=student_number, actor_user_id=user.id))
+        except (BUMMForbidden, BUMMNotFound, BUMMInvalid) as exc:
+            return _bumm_error_response(exc)
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = update_wallet_limits(
+            school_id=school_id, student_number=payload.get("student_number", ""), actor_user_id=user.id,
+            daily_limit_minor=payload.get("daily_limit_minor"),
+            weekly_limit_minor=payload.get("weekly_limit_minor"),
+            per_transaction_limit_minor=payload.get("per_transaction_limit_minor"),
+        )
+    except (BUMMForbidden, BUMMNotFound, BUMMInvalid) as exc:
+        return _bumm_error_response(exc)
+    return jsonify(result)
 
 
 @app.route("/api/v1/pos/business-units", methods=["GET"])

@@ -34,6 +34,7 @@
         </div>
         <a class="side-link {{ 'active' if active == 'admin-transaksi' else '' }}" href="/admin/transaksi"><i class="fa-solid fa-arrow-right-arrow-left"></i><span>Riwayat transaksi</span></a>
         <a class="side-link {{ 'active' if active == 'admin-topups' else '' }}" href="/admin/topup"><i class="fa-solid fa-circle-plus"></i><span>Verifikasi isi saldo</span></a>
+        <a class="side-link" href="/bumm"><i class="fa-solid fa-store"></i><span>BUMM Client</span></a>
       </section>
       {% elif current_user and current_user.role == 'nasabah' %}
       <section class="nav-section">

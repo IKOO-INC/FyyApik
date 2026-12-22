@@ -281,6 +281,31 @@ class Wallet(TimestampMixin, db.Model):
     )
 
 
+class WalletLimitChange(db.Model):
+    """Immutable audit trail for school-authorized wallet spending limit changes."""
+    __tablename__ = "wallet_limit_changes"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    wallet_id = db.Column(db.String(36), nullable=False)
+    student_id = db.Column(db.String(36), nullable=False)
+    actor_user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    previous_daily_limit_minor = db.Column(db.BigInteger, nullable=False)
+    new_daily_limit_minor = db.Column(db.BigInteger, nullable=False)
+    previous_weekly_limit_minor = db.Column(db.BigInteger, nullable=False)
+    new_weekly_limit_minor = db.Column(db.BigInteger, nullable=False)
+    previous_per_transaction_limit_minor = db.Column(db.BigInteger, nullable=False)
+    new_per_transaction_limit_minor = db.Column(db.BigInteger, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "wallet_id"], ["wallets.school_id", "wallets.id"], ondelete="RESTRICT", name="fk_wallet_limit_changes_tenant_wallet"),
+        ForeignKeyConstraint(["school_id", "student_id"], ["students.school_id", "students.id"], ondelete="RESTRICT", name="fk_wallet_limit_changes_tenant_student"),
+        CheckConstraint("previous_daily_limit_minor >= 0 AND new_daily_limit_minor >= 0 AND previous_weekly_limit_minor >= 0 AND new_weekly_limit_minor >= 0 AND previous_per_transaction_limit_minor >= 0 AND new_per_transaction_limit_minor >= 0", name="ck_wallet_limit_changes_nonnegative"),
+        Index("ix_wallet_limit_changes_wallet_created", "school_id", "wallet_id", "created_at"),
+    )
+
+
 class LedgerAccount(TimestampMixin, db.Model):
     __tablename__ = "ledger_accounts"
 
@@ -563,6 +588,41 @@ class InventoryMovement(TimestampMixin, db.Model):
     )
 
 
+class SettlementRequest(TimestampMixin, db.Model):
+    __tablename__ = "settlement_requests"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    business_unit_id = db.Column(db.String(36), nullable=False)
+    journal_entry_id = db.Column(db.String(36), nullable=True)
+    reference = db.Column(db.String(80), nullable=False)
+    idempotency_key = db.Column(db.String(120), nullable=False)
+    amount_minor = db.Column(db.BigInteger, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="submitted")
+    requested_by = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    reviewed_by = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    reviewed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    decision_note = db.Column(db.String(255), nullable=False, default="")
+    payment_reference = db.Column(db.String(120), nullable=True)
+    paid_by = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    paid_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    @validates("amount_minor")
+    def validate_settlement_amount(self, key, value):
+        return integer_units(value, minimum=1)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "business_unit_id"], ["business_units.school_id", "business_units.id"], ondelete="RESTRICT", name="fk_settlement_requests_tenant_unit"),
+        ForeignKeyConstraint(["school_id", "journal_entry_id"], ["journal_entries.school_id", "journal_entries.id"], ondelete="RESTRICT", name="fk_settlement_requests_tenant_journal"),
+        UniqueConstraint("school_id", "business_unit_id", "idempotency_key", name="uq_settlement_requests_idempotency"),
+        UniqueConstraint("school_id", "business_unit_id", "reference", name="uq_settlement_requests_reference"),
+        UniqueConstraint("school_id", "id", name="uq_settlement_requests_school_id"),
+        CheckConstraint("amount_minor > 0", name="ck_settlement_requests_amount_positive"),
+        CheckConstraint("status IN ('submitted', 'approved', 'rejected', 'paid')", name="ck_settlement_requests_status"),
+        Index("ix_settlement_requests_unit_status", "school_id", "business_unit_id", "status", "created_at"),
+    )
+
+
 class PurchaseAttempt(TimestampMixin, db.Model):
     """Audit record for authorized POS attempts and rejections; never a ledger."""
     __tablename__ = "purchase_attempts"
@@ -692,3 +752,44 @@ def _prevent_pos_audit_mutation(session, _flush_context, _instances):
     for record in session.deleted:
         if isinstance(record, immutable_records):
             raise ValueError("POS financial and audit records cannot be deleted")
+
+
+@event.listens_for(Session, "before_flush")
+def _protect_wallet_limit_audit(session, _flush_context, _instances):
+    for record in session.dirty:
+        if isinstance(record, WalletLimitChange) and inspect(record).persistent:
+            raise ValueError("Wallet limit audit records are immutable")
+    for record in session.deleted:
+        if isinstance(record, WalletLimitChange):
+            raise ValueError("Wallet limit audit records cannot be deleted")
+
+
+@event.listens_for(Session, "before_flush")
+def _validate_settlement_transitions(session, _flush_context, _instances):
+    immutable_fields = {"school_id", "business_unit_id", "reference", "idempotency_key", "amount_minor", "requested_by", "created_at"}
+    for record in session.dirty:
+        if not isinstance(record, SettlementRequest) or not inspect(record).persistent:
+            continue
+        state = inspect(record)
+        changed = {attr.key for attr in state.attrs if attr.history.has_changes()}
+        if changed & immutable_fields:
+            raise ValueError("Settlement request details are immutable after submission")
+        previous_statuses = state.attrs.status.history.deleted
+        if not previous_statuses:
+            raise ValueError("Settlement records may only change through an explicit status transition")
+        previous_status = previous_statuses[0]
+        allowed = {
+            "submitted": {"approved", "rejected"},
+            "approved": {"paid"},
+        }
+        if record.status not in allowed.get(previous_status, set()):
+            raise ValueError("Invalid or duplicate settlement status transition")
+        if record.status in {"approved", "rejected"} and (not record.reviewed_by or not record.reviewed_at):
+            raise ValueError("Settlement review requires an authorized reviewer and timestamp")
+        if record.status == "paid" and (
+            not record.paid_by or not record.paid_at or not record.payment_reference or not record.journal_entry_id
+        ):
+            raise ValueError("Paid settlement requires payment reference, actor, timestamp, and journal entry")
+    for record in session.deleted:
+        if isinstance(record, SettlementRequest):
+            raise ValueError("Settlement audit records cannot be deleted")

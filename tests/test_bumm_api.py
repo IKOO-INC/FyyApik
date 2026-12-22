@@ -1,0 +1,201 @@
+import tempfile
+import unittest
+from pathlib import Path
+from uuid import uuid4
+
+import app as app_module
+from database import (
+    BusinessUnit,
+    BusinessUnitMembership,
+    Organization,
+    OrganizationMembership,
+    School,
+    SchoolMembership,
+    Student,
+    User,
+    Wallet,
+    db,
+)
+from rbac import initialize_rbac_catalog
+from wallet_service import initialize_school_ledger
+from werkzeug.security import generate_password_hash
+
+
+class BUMMApiTests(unittest.TestCase):
+    def setUp(self):
+        self.previous_config = {key: app_module.app.config.get(key) for key in ("RELATIONAL_API_ENABLED", "POS_SIMULATOR_ENABLED", "SECRET_KEY")}
+        self.temp_dir = tempfile.TemporaryDirectory()
+        app_module.app.config.update(
+            TESTING=True,
+            SECRET_KEY="bumm-api-test-secret",
+            SQLALCHEMY_DATABASE_URI=f"sqlite:///{Path(self.temp_dir.name) / 'bumm.sqlite'}",
+            RELATIONAL_API_ENABLED=True,
+            POS_SIMULATOR_ENABLED=True,
+        )
+        with app_module.app.app_context():
+            db.engine.dispose()
+            db.create_all()
+            initialize_rbac_catalog()
+            self.org = Organization(name="BUMM Foundation", slug=f"bumm-org-{uuid4().hex[:8]}")
+            db.session.add(self.org)
+            db.session.flush()
+            self.school = School(organization_id=self.org.id, name="BUMM School", slug=f"bumm-school-{uuid4().hex[:8]}")
+            self.admin = User(email=f"admin-{uuid4().hex}@example.test", full_name="BUMM Admin", password_hash=generate_password_hash("admin-secret"))
+            self.founder = User(email=f"founder-{uuid4().hex}@example.test", full_name="Foundation Owner", password_hash=generate_password_hash("founder-secret"))
+            self.cashier = User(email=f"cashier-{uuid4().hex}@example.test", full_name="POS Cashier", password_hash=generate_password_hash("cashier-secret"))
+            self.student = Student(school_id="pending", student_number="BUMM-1", full_name="Siswa BUMM")
+            db.session.add_all([self.school, self.admin, self.founder, self.cashier])
+            db.session.flush()
+            self.student.school_id = self.school.id
+            db.session.add(self.student)
+            db.session.flush()
+            self.unit = BusinessUnit(organization_id=self.org.id, school_id=self.school.id, name="Kantin", slug="kantin", pos_mode="retail", category="retail")
+            db.session.add(self.unit)
+            db.session.flush()
+            db.session.add_all([
+                SchoolMembership(school_id=self.school.id, user_id=self.admin.id, role_key="school_admin"),
+                SchoolMembership(school_id=self.school.id, user_id=self.cashier.id, role_key="cashier"),
+                OrganizationMembership(organization_id=self.org.id, user_id=self.founder.id, role_key="foundation_owner"),
+                BusinessUnitMembership(school_id=self.school.id, business_unit_id=self.unit.id, user_id=self.admin.id, role="admin"),
+                BusinessUnitMembership(school_id=self.school.id, business_unit_id=self.unit.id, user_id=self.cashier.id, role="cashier"),
+                Wallet(school_id=self.school.id, student_id=self.student.id, balance_minor=50000, daily_limit_minor=40000, per_transaction_limit_minor=30000),
+            ])
+            db.session.commit()
+            initialize_school_ledger(self.school.id)
+            self.school_id, self.org_id, self.unit_id = self.school.id, self.org.id, self.unit.id
+            self.admin_email, self.founder_email, self.cashier_email = self.admin.email, self.founder.email, self.cashier.email
+            self.student_id = self.student.id
+            self.admin_client = app_module.app.test_client()
+            self.founder_client = app_module.app.test_client()
+            self.cashier_client = app_module.app.test_client()
+
+    def tearDown(self):
+        with app_module.app.app_context():
+            db.session.remove()
+            db.drop_all()
+            db.engine.dispose()
+        for key, value in self.previous_config.items():
+            app_module.app.config[key] = value
+        self.temp_dir.cleanup()
+
+    def login(self, client, email, password):
+        csrf = client.get("/api/v1/session").get_json()["csrf_token"]
+        response = client.post("/api/v1/session", json={"email": email, "password": password, "school_id": self.school_id}, headers={"X-CSRF-Token": csrf})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        return response.get_json()["csrf_token"]
+
+    def post(self, client, csrf, path, payload, key=None):
+        headers = {"X-CSRF-Token": csrf}
+        if key:
+            headers["Idempotency-Key"] = key
+        return client.post(path, json=payload, headers=headers)
+
+    def test_bumm_client_and_tenant_scoped_unit_product_member_workflows(self):
+        page = self.admin_client.get("/bumm")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"BUMM Client", page.data)
+        csrf = self.login(self.admin_client, self.admin_email, "admin-secret")
+        overview = self.admin_client.get("/api/v1/bumm/overview")
+        self.assertEqual(overview.status_code, 200, overview.get_json())
+        self.assertEqual(overview.get_json()["units"][0]["id"], self.unit_id)
+
+        created = self.post(self.admin_client, csrf, "/api/v1/bumm/units", {
+            "name": "Koperasi Siswa", "category": "koperasi", "pos_mode": "retail", "manager_email": self.cashier_email,
+        })
+        self.assertEqual(created.status_code, 201, created.get_json())
+        new_unit_id = created.get_json()["id"]
+        product = self.post(self.admin_client, csrf, f"/api/v1/bumm/units/{new_unit_id}/products", {
+            "sku": "BOOK-1", "barcode": "899001", "name": "Buku Tulis", "unit_price_minor": 7500, "stock_quantity": 3,
+        })
+        self.assertEqual(product.status_code, 201, product.get_json())
+        products = self.admin_client.get(f"/api/v1/bumm/units/{new_unit_id}/products").get_json()["products"]
+        self.assertEqual(products[0]["stock_quantity"], 3)
+        restock = self.post(self.admin_client, csrf, f"/api/v1/bumm/units/{new_unit_id}/products/{product.get_json()['id']}/restock", {"quantity": 2})
+        self.assertEqual(restock.status_code, 200, restock.get_json())
+        self.assertEqual(restock.get_json()["stock_quantity"], 5)
+
+        member = self.post(self.admin_client, csrf, f"/api/v1/bumm/units/{self.unit_id}/members", {"email": self.founder_email, "role": "inventory_staff"})
+        self.assertEqual(member.status_code, 201, member.get_json())
+        forbidden = self.post(self.admin_client, csrf, f"/api/v1/bumm/units/{self.unit_id}/members", {"email": "outsider@example.test", "role": "manager"})
+        self.assertEqual(forbidden.status_code, 404)
+        foreign = self.admin_client.get(f"/api/v1/bumm/units/{uuid4()}/products")
+        self.assertEqual(foreign.status_code, 404)
+
+    def test_settlement_request_review_payment_is_idempotent_and_balanced(self):
+        cashier_csrf = self.login(self.cashier_client, self.cashier_email, "cashier-secret")
+        product = self.post(self.admin_client, self.login(self.admin_client, self.admin_email, "admin-secret"), f"/api/v1/bumm/units/{self.unit_id}/products", {
+            "sku": "SNACK-1", "name": "Roti", "unit_price_minor": 5000, "stock_quantity": 10,
+        })
+        self.assertEqual(product.status_code, 201, product.get_json())
+        sale = self.post(self.cashier_client, cashier_csrf, "/api/v1/pos/purchases", {
+            "business_unit_id": self.unit_id, "student_id": self.student_id,
+            "items": [{"product_id": product.get_json()["id"], "quantity": 2}],
+        }, key="bumm-sale-1")
+        self.assertEqual(sale.status_code, 200, sale.get_json())
+        self.assertEqual(sale.get_json()["payment_status"], "success")
+        summary = self.admin_client.get("/api/v1/bumm/overview")
+        self.assertEqual(summary.status_code, 200, summary.get_json())
+        unit_summary = next(row for row in summary.get_json()["units"] if row["id"] == self.unit_id)
+        self.assertEqual(unit_summary["sales_minor"], 10000)
+        self.assertEqual(unit_summary["today_sales_minor"], 10000)
+
+        csrf = self.login(self.admin_client, self.admin_email, "admin-secret")
+        settlement = self.post(self.admin_client, csrf, f"/api/v1/bumm/units/{self.unit_id}/settlements", {"amount_minor": 10000}, key="settle-idem-1")
+        self.assertEqual(settlement.status_code, 201, settlement.get_json())
+        repeated = self.post(self.admin_client, csrf, f"/api/v1/bumm/units/{self.unit_id}/settlements", {"amount_minor": 10000}, key="settle-idem-1")
+        self.assertEqual(repeated.status_code, 201, repeated.get_json())
+        self.assertEqual(repeated.get_json()["id"], settlement.get_json()["id"])
+
+        founder_csrf = self.login(self.founder_client, self.founder_email, "founder-secret")
+        request_id = settlement.get_json()["id"]
+        approved = self.post(self.founder_client, founder_csrf, f"/api/v1/bumm/settlements/{request_id}/approve", {"note": "Verified"})
+        self.assertEqual(approved.status_code, 200, approved.get_json())
+        paid = self.post(self.founder_client, founder_csrf, f"/api/v1/bumm/settlements/{request_id}/pay", {"payment_reference": "BANK-TRANSFER-100"})
+        self.assertEqual(paid.status_code, 200, paid.get_json())
+        duplicate_pay = self.post(self.founder_client, founder_csrf, f"/api/v1/bumm/settlements/{request_id}/pay", {"payment_reference": "BANK-TRANSFER-100"})
+        self.assertEqual(duplicate_pay.status_code, 409)
+
+        with app_module.app.app_context():
+            from database import JournalEntry, JournalLine, SettlementRequest
+            from sqlalchemy import select
+            record = db.session.get(SettlementRequest, request_id)
+            self.assertEqual(record.status, "paid")
+            journal = db.session.get(JournalEntry, record.journal_entry_id)
+            lines = db.session.execute(select(JournalLine).where(JournalLine.journal_entry_id == journal.id)).scalars().all()
+            self.assertEqual(journal.status, "posted")
+            self.assertEqual(sum(row.debit_minor for row in lines), 10000)
+            self.assertEqual(sum(row.credit_minor for row in lines), 10000)
+        self.assertEqual(self.admin_client.get(f"/api/v1/bumm/units/{self.unit_id}/settlements").status_code, 200)
+
+    def test_wallet_limits_are_tenant_scoped_and_audited(self):
+        csrf = self.login(self.admin_client, self.admin_email, "admin-secret")
+        read = self.admin_client.get("/api/v1/bumm/wallet-limits?student_number=BUMM-1")
+        self.assertEqual(read.status_code, 200, read.get_json())
+        self.assertEqual(read.get_json()["student_name"], "Siswa BUMM")
+        update = self.post(self.admin_client, csrf, "/api/v1/bumm/wallet-limits", {
+            "student_number": "BUMM-1", "daily_limit_minor": 25000,
+            "weekly_limit_minor": 90000, "per_transaction_limit_minor": 12000,
+        })
+        self.assertEqual(update.status_code, 200, update.get_json())
+        again = self.admin_client.get("/api/v1/bumm/wallet-limits?student_number=BUMM-1").get_json()
+        self.assertEqual(again["daily_limit_minor"], 25000)
+        self.assertEqual(len(again["history"]), 1)
+        self.assertEqual(again["history"][0]["new"]["weekly_limit_minor"], 90000)
+        bad = self.post(self.admin_client, csrf, "/api/v1/bumm/wallet-limits", {
+            "student_number": "BUMM-1", "daily_limit_minor": 1.5,
+            "weekly_limit_minor": 0, "per_transaction_limit_minor": 0,
+        })
+        self.assertEqual(bad.status_code, 400)
+
+    def test_settlement_requires_member_and_never_exceeds_unsettled_sales(self):
+        csrf = self.login(self.admin_client, self.admin_email, "admin-secret")
+        missing_sales = self.post(self.admin_client, csrf, f"/api/v1/bumm/units/{self.unit_id}/settlements", {"amount_minor": 1}, key="no-sales")
+        self.assertEqual(missing_sales.status_code, 409)
+        outsider = app_module.app.test_client()
+        outsider_csrf = self.login(outsider, self.founder_email, "founder-secret")
+        denied = self.post(outsider, outsider_csrf, f"/api/v1/bumm/units/{self.unit_id}/settlements", {"amount_minor": 1}, key="founder-request")
+        self.assertEqual(denied.status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

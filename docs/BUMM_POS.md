@@ -1,51 +1,59 @@
-# BUMM POS foundation (incremental implementation)
+# BUMM Client and POS foundation
 
-This document describes the first persisted POS workflow. It is **not** a claim that the full BUMM ecosystem or hardware integration is complete.
+BUMM Client (`/bumm`) is a responsive Flask interface for the relational business-unit workflows described here. This is an incremental product surface, **not** a claim that FyyApik is a complete ERP or that payment hardware has been integrated.
 
-## Implemented data and workflow
+## Implemented workflows
 
-The relational schema now includes organization/school-scoped `BusinessUnit`, `BusinessUnitMembership`, `Product`, `SalesTransaction`, `SalesItem`, `InventoryMovement`, and `PurchaseAttempt` records. Business units select either `retail` or `canteen` mode. Wallets support an optional per-transaction limit and a frozen state. Existing school ledger provisioning now includes the merchant-payable liability account (`2300`). The migration adds that account to existing schools without changing balances.
+The client and relational API support:
 
-The POS service:
+- create school-linked business units (`retail` or `canteen`) and assign an initial manager;
+- add/reactivate unit members with `admin`, `manager`, `cashier`, or `inventory_staff` roles, after validating their active school/foundation membership;
+- create retail products with exact integer prices and initial stock, plus auditable restock movements;
+- inspect units, assigned members, products, recent posted sales, sales totals, and same-day totals for the selected school;
+- search one student by school-local student number, configure daily/weekly/per-transaction wallet limits, and retain immutable before/after audit records;
+- request merchant settlement against posted, unpaid sales, approve/reject it, and let an authorized finance actor manually attest that payment was made by entering a transfer reference; this atomically records a balanced journal (debit merchant payable `2300`, credit cash `1000`) and prevents a second posting. The reference is not verified against a bank or payment provider;
+- access POS simulator and rejection-monitoring API where explicitly enabled in local/dev environments.
 
-- requires an active cashier/manager/admin membership on the exact business unit and checks the student and wallet in the selected school;
-- calculates retail totals from stored product prices, checks and decrements stock atomically, and saves item and stock-movement snapshots;
-- accepts a positive manual amount only for canteen mode;
-- checks active/frozen/blocked wallet states, available balance, per-transaction limits, and school-local daily limits (a limit of zero currently means unlimited);
-- uses an idempotency key and a canonical request fingerprint, returning the original attempt for an exact retry and rejecting a reused key with different purchase details;
-- on success, debits the student wallet and posts a balanced journal entry (debit student-wallet liability `2100`, credit merchant payable `2300`) in the same database transaction;
-- on a known declined attempt, records a `PurchaseAttempt` only. A decline does not create a wallet transaction, journal entry, sale, or stock movement;
-- treats sales, sales item snapshots, inventory movements, purchase attempts, wallet transactions, and posted journals as immutable audit records at the ORM layer. The migration additionally installs PostgreSQL update/delete guards for POS audit tables.
+Every workflow is scoped to the authenticated relational user's validated active school and permission/membership. The client does not display wallet balances in the limit editor. Monetary values are integer IDR units; zero wallet limit means unlimited. Settlement entries and limit-change audit records are retained and protected from mutation at the application layer; PostgreSQL migrations also install database triggers for these audit records.
 
-## API (relational API feature gate required)
+## Client and API
 
-The APIs use the existing relational session cookie and CSRF mechanism. All payment calls require an `Idempotency-Key` header.
+- UI: `GET /bumm` (login through the relational session form inside the client).
+- `GET /api/v1/bumm/overview` — unit summary, member roles, sales totals and latest sale rows.
+- `POST /api/v1/bumm/units` — create unit under the active school's foundation.
+- `POST /api/v1/bumm/units/<unit_id>/members` — add or reactivate a unit member.
+- `GET|POST /api/v1/bumm/units/<unit_id>/products` — list/create retail products.
+- `POST /api/v1/bumm/units/<unit_id>/products/<product_id>/restock` — add stock and a movement audit.
+- `GET|POST /api/v1/bumm/units/<unit_id>/settlements` — view merchant availability/history and request settlement. Requests require `Idempotency-Key`.
+- `POST /api/v1/bumm/settlements/<request_id>/(approve|reject|pay)` — authorized review or payment recording.
+- `GET /api/v1/bumm/wallet-limits?student_number=...` and `POST /api/v1/bumm/wallet-limits` — read or update limits, retaining before/after audit history.
+- Existing POS API: `GET /api/v1/pos/business-units`, `POST /api/v1/pos/purchases`, `GET /api/v1/pos/rejections`.
 
-- `GET /api/v1/pos/business-units` — active units assigned to the signed-in user.
-- `POST /api/v1/pos/purchases` — POS simulator request. The unit's server-stored `pos_mode` selects the workflow. Canteen body: `business_unit_id`, `student_id`, `amount_minor`. Retail body: `business_unit_id`, `student_id`, and `items: [{"product_id": "...", "quantity": 1}]`; client totals are rejected.
-- `GET /api/v1/pos/rejections` — rejected attempts for business units where the signed-in user has `admin` or `manager` membership. Optional `business_unit_id` and `limit` filters are supported.
-- `GET /api/v1/wallet` — now includes configured daily, weekly, and per-transaction limits alongside the existing balance and history.
+API calls use the relational session cookie and CSRF token. The relational API is disabled by default; set `FYYAPIK_RELATIONAL_API_ENABLED=1` only after the relational database has been migrated and configured. `flask --app app db upgrade` applies schema migrations, then `flask --app app seed-rbac` creates/updates the permission catalog and baseline grants. The BUMM client can load while the API is disabled, but cannot authenticate or save data until the feature gate is enabled.
 
-For local integration testing, both flags must be enabled:
+For local POS simulator testing, set both flags:
 
 ```sh
 FYYAPIK_RELATIONAL_API_ENABLED=1 FYYAPIK_POS_SIMULATOR_ENABLED=1 flask --app app run
 ```
 
-The POS simulator is forcibly disabled when `VERCEL=1`, even if the environment flag is set. The response explicitly marks simulator transactions. No real RFID reader, secure card authentication, or device registration has been connected or tested.
+The simulator is forcibly disabled when `VERCEL=1`; it is not a real RFID/card payment integration. Existing legacy admin pages still use their JSON demo store and are separate from the relational BUMM client login.
 
-## Migration and verification
+## Migrations and verification
 
-Apply database changes with the existing Flask-Migrate workflow:
+- `7a44f970b11c` adds the original business-unit/POS schema.
+- `965ab1c4d7e0` adds audited merchant settlement requests and PostgreSQL transition/delete guards.
+- `a121c4e88f90` adds immutable wallet-limit audit history and PostgreSQL update/delete guards.
 
-```sh
-flask --app app db upgrade
-```
+These revisions have been exercised by a full fresh SQLite `flask db upgrade`. Automated tests currently cover BUMM page/API, tenant-scoped unit/product/member flows, wallet-limit audit, settlement idempotency, approval/payment, balanced journal entries, and the existing POS/wallet flows. PostgreSQL trigger execution, row-lock concurrency, production data migration, and real Atlas/production connections are **not** verified here. Downgrades refuse to drop settlement or wallet-limit audit history once records exist.
 
-The new revision is `7a44f970b11c`. A downgrade refuses to run while any new BUMM/POS table contains records, to avoid silently deleting audit or business data. The migration has been exercised against a fresh SQLite database; PostgreSQL-specific triggers and concurrent row-lock behavior still require PostgreSQL validation.
+## Still not implemented
 
-Automated tests cover successful canteen and retail purchases, balanced journal posting, idempotent retries and conflicting reuse, daily/per-transaction limits, insufficient balance, frozen wallets, rejected-attempt isolation, inventory updates, business-unit authorization, and role-scoped rejection visibility.
+- cross-school foundation dashboard/analytics (current dashboard is for the selected school);
+- RFID/card reader bridge, registered-device authentication, or hardware payment;
+- receipt printing;
+- refund/reversal service (sales and posted journals remain immutable, so do not alter or fake reversals);
+- automated reconciliation/settlement bank verification;
+- weekly wallet-limit enforcement in the existing POS service (daily and per-transaction limits are enforced; weekly configuration is stored and audited but not yet enforced at purchase time).
 
-## Not yet implemented
-
-This foundation is not a completed POS product. There is not yet an administrative UI/workflow to provision BUMM units, assign users, manage products or configure limits; no real-time RFID bridge/device authorization; no receipt printing; no refund/reversal service; no merchant settlement request/payment workflow; no cross-school foundation analytics; and no BUMM dashboard or sales reporting interface. No production deployment should enable the simulator. PostgreSQL has not been available for this session's migration/locking tests.
+Do not enable the simulator in production, and do not treat a locally applied SQLite migration as proof of a safe production upgrade.

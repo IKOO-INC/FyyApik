@@ -6,7 +6,7 @@
 PostgreSQL migration adds deferred balance checks and prevents editing posted journal entries/lines. SQLite tests use a `before_flush` invariant for balanced, immutable posted journals.
 
 ## Not yet integrated or production-tested
-The student/admin website still uses the JSON demonstration implementation, not this relational service. No actual cash receipt, payment gateway or external transfer is verified by the code. Wallet consumption, refunds, settlement/reconciliation, concurrent load testing, RFID, canteen sales and production database failover remain future work. The balance is only a cached projection and a reconciliation job is still required.
+The legacy student/admin website still uses the JSON demonstration implementation, not this relational service. Relational wallet consumption is implemented for the explicitly gated POS simulator, and the BUMM client includes merchant settlement request/review/payment recording; neither establishes a real external transfer or bank reconciliation. Refund/reversal, receipt printing, RFID, production failover, PostgreSQL concurrency validation, and reconciliation jobs remain future work. Weekly wallet limits can be configured but are not yet enforced by POS purchase processing. The balance is a cached projection and needs reconciliation controls before production use.
 
 ## Units
 Amounts are integer units of the configured currency; for IDR the current policy uses whole rupiah. Never convert to binary floating point.
