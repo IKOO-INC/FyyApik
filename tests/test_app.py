@@ -89,6 +89,10 @@ class PortalTests(unittest.TestCase):
         home = self.client.get("/")
         self.assertEqual(home.status_code, 200)
         self.assertIn(b"PORTAL SISWA / NASABAH", home.data)
+        self.assertIn(b'Login Admin Sekolah', home.data)
+        self.assertIn(b'href="/admin/login"', home.data)
+        self.assertIn(b'Login BUMM Client', home.data)
+        self.assertIn(b'href="/bumm/login"', home.data)
         for path in ("/static/style.css", "/static/portal.css", "/static/ui-polish.css", "/static/app.js", "/static/student.css"):
             with self.subTest(path=path):
                 response = self.client.get(path)
