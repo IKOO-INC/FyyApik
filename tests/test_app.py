@@ -112,9 +112,9 @@ class PortalTests(unittest.TestCase):
 
     def test_vercel_rewrite_restores_home_and_static_path(self):
         client = Client(vercel_app, Response)
-        home = client.get("/api/index?__vercel_path=%2F")
+        home = client.get("/api/index?fyyapik_path=%2F")
         self.assertEqual(home.status_code, 200)
-        css = client.get("/api/index?__vercel_path=%2Fstatic%2Fportal.css")
+        css = client.get("/api/index?fyyapik_path=%2Fstatic%2Fportal.css")
         self.assertEqual(css.status_code, 200)
         self.assertIn("text/css", css.content_type)
         css.close()
@@ -125,9 +125,9 @@ class PortalTests(unittest.TestCase):
 
     def test_vercel_rewrite_routes_each_student_feature_to_its_own_page(self):
         client = Client(vercel_app, Response)
-        login_page = client.get("/api/index?__vercel_path=%2F")
+        login_page = client.get("/api/index?fyyapik_path=%2F")
         login = client.post(
-            "/api/index?__vercel_path=%2F",
+            "/api/index?fyyapik_path=%2F",
             data={
                 "username": "siswa01",
                 "password": "siswa123",
@@ -153,14 +153,14 @@ class PortalTests(unittest.TestCase):
         for path, marker in routes.items():
             with self.subTest(path=path):
                 encoded_path = path.replace("/", "%2F")
-                response = client.get(f"/api/index?__vercel_path={encoded_path}")
+                response = client.get(f"/api/index?fyyapik_path={encoded_path}")
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(marker, response.data)
                 if path != "/siswa/dasboard":
                     self.assertNotIn(b"Dashboard Siswa / Nasabah", response.data)
 
         tabbed = client.get(
-            "/api/index?__vercel_path=%2Fsiswa%2Fwallet&tab=transaksi"
+            "/api/index?fyyapik_path=%2Fsiswa%2Fwallet&tab=transaksi"
         )
         self.assertEqual(tabbed.status_code, 200)
         self.assertIn(b"Riwayat transaksi", tabbed.data)
@@ -171,9 +171,9 @@ class PortalTests(unittest.TestCase):
         client = Client(vercel_app, Response)
         base_url = "https://fyyapik.vercel.app"
         try:
-            login_page = client.get("/api/index?__vercel_path=%2F", base_url=base_url)
+            login_page = client.get("/api/index?fyyapik_path=%2F", base_url=base_url)
             response = client.post(
-                "/api/index?__vercel_path=%2F",
+                "/api/index?fyyapik_path=%2F",
                 data={"username": "siswa01", "password": "siswa123", "_csrf_token": self.csrf_from(login_page)},
                 base_url=base_url,
             )
@@ -184,7 +184,7 @@ class PortalTests(unittest.TestCase):
             self.assertIn("Secure", cookie)
             self.assertIn("SameSite=Lax", cookie)
             dashboard = client.get(
-                "/api/index?__vercel_path=%2Fsiswa%2Fhome",
+                "/api/index?fyyapik_path=%2Fsiswa%2Fhome",
                 base_url=base_url,
             )
             self.assertEqual(dashboard.status_code, 200)
@@ -195,9 +195,9 @@ class PortalTests(unittest.TestCase):
             self.assertEqual(fallback.status_code, 404)
 
             admin_client = Client(vercel_app, Response)
-            admin_login_page = admin_client.get("/api/index?__vercel_path=%2Fadmin%2Flogin", base_url=base_url)
+            admin_login_page = admin_client.get("/api/index?fyyapik_path=%2Fadmin%2Flogin", base_url=base_url)
             admin_login = admin_client.post(
-                "/api/index?__vercel_path=%2Fadmin%2Flogin",
+                "/api/index?fyyapik_path=%2Fadmin%2Flogin",
                 data={"username": "admin", "password": "admin123", "_csrf_token": self.csrf_from(admin_login_page)},
                 base_url=base_url,
             )

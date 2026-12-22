@@ -3,15 +3,15 @@
   "rewrites": [
     {
       "source": "/",
-      "destination": "/api/index?__vercel_path=/"
+      "destination": "/api/index?fyyapik_path=/"
     },
     {
       "source": "/static/(.*)",
-      "destination": "/api/index?__vercel_path=/static/$1"
+      "destination": "/api/index?fyyapik_path=/static/$1"
     },
     {
       "source": "/(.*)",
-      "destination": "/api/index?__vercel_path=/$1"
+      "destination": "/api/index?fyyapik_path=/$1"
     }
   ],
   "functions": {
