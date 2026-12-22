@@ -50,20 +50,31 @@ _is_vercel = os.environ.get("VERCEL", "").lower() in ("1", "true", "yes")
 _secret_key = os.environ.get("SECRET_KEY")
 if _is_vercel and not _secret_key:
     raise RuntimeError("SECRET_KEY must be configured in the Vercel project environment.")
+_mongodb_uri = os.environ.get("MONGODB_URI", "").strip()
+if _is_vercel and not _mongodb_uri:
+    raise RuntimeError("MONGODB_URI must be configured in Vercel; serverless JSON/SQLite fallbacks are disabled.")
 _database_url = os.environ.get("DATABASE_URL")
 if not _database_url:
-    _sqlite_path = Path("/tmp/fyyapik-development.db") if _is_vercel else Path(app.instance_path) / "fyyapik-development.db"
-    if not _is_vercel:
+    if _is_vercel:
+        # SQL models are kept for the local, feature-gated relational prototype only.
+        # Never create a persistent SQLite database on Vercel as a silent fallback.
+        _database_url = "sqlite:///:memory:"
+    else:
+        _sqlite_path = Path(app.instance_path) / "fyyapik-development.db"
         _sqlite_path.parent.mkdir(parents=True, exist_ok=True)
-    _database_url = "sqlite:///" + _sqlite_path.as_posix()
+        _database_url = "sqlite:///" + _sqlite_path.as_posix()
 if _database_url.startswith("postgres://"):
     _database_url = "postgresql+psycopg://" + _database_url[len("postgres://"):]
 elif _database_url.startswith("postgresql://") and "+" not in _database_url.split(":", 1)[0]:
     _database_url = "postgresql+psycopg://" + _database_url[len("postgresql://"):]
 app.config["SQLALCHEMY_DATABASE_URI"] = _database_url
-app.config["MONGODB_URI"] = os.environ.get("MONGODB_URI", "").strip()
+app.config["MONGODB_URI"] = _mongodb_uri
 app.config["MONGODB_DATABASE"] = os.environ.get("MONGODB_DATABASE", "fyyapik").strip()
-app.config["RELATIONAL_API_ENABLED"] = os.environ.get("FYYAPIK_RELATIONAL_API_ENABLED", "").lower() in {"1", "true", "yes"}
+# SQL-backed experimental APIs remain available only in local tests/development;
+# production requests must use MongoDB-backed repositories before these are enabled.
+app.config["RELATIONAL_API_ENABLED"] = (
+    not _is_vercel and os.environ.get("FYYAPIK_RELATIONAL_API_ENABLED", "").lower() in {"1", "true", "yes"}
+)
 # Simulator payments are deliberately restricted to local/dev environments.
 app.config["POS_SIMULATOR_ENABLED"] = (
     not _is_vercel
@@ -873,6 +884,8 @@ def _relational_api_error(message, status):
 
 
 def _relational_identity(*, require_school=True):
+    if _is_vercel and not app.config.get("RELATIONAL_API_ENABLED", False):
+        return None, None, _relational_api_error("MongoDB repository for this relational feature is not enabled", 404)
     user_id = session.get("relational_user_id")
     school_id = session.get("relational_school_id")
     if not user_id:
