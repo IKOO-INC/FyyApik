@@ -230,6 +230,26 @@ class Student(TimestampMixin, db.Model):
     )
 
 
+class StudentAccount(TimestampMixin, db.Model):
+    """Explicit user-to-student association for student and guardian portal access."""
+    __tablename__ = "student_accounts"
+
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    school_id = db.Column(db.String(36), nullable=False)
+    student_id = db.Column(db.String(36), nullable=False)
+    user_id = db.Column(db.String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    relationship = db.Column(db.String(24), nullable=False, default="student")
+    status = db.Column(db.String(20), nullable=False, default="active")
+
+    __table_args__ = (
+        ForeignKeyConstraint(["school_id", "student_id"], ["students.school_id", "students.id"], ondelete="RESTRICT", name="fk_student_accounts_tenant_student"),
+        UniqueConstraint("school_id", "student_id", "user_id", name="uq_student_accounts_student_user"),
+        CheckConstraint("relationship IN ('student', 'guardian', 'parent')", name="ck_student_accounts_relationship"),
+        CheckConstraint("status IN ('active', 'suspended')", name="ck_student_accounts_status"),
+        Index("ix_student_accounts_user_school", "user_id", "school_id", "status"),
+    )
+
+
 class Wallet(TimestampMixin, db.Model):
     __tablename__ = "wallets"
 

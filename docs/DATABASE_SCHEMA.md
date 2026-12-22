@@ -1,7 +1,7 @@
 # Database Schema and Migration Plan
 
 ## Implemented migration baseline
-`15bbbcddabdb` creates organizations, schools, relational users, organization/school memberships, permissions, students, wallets, top-up requests, wallet transactions, chart-of-account records, journal entries and journal lines. `20261221234000` installs PostgreSQL deferred checks for balanced posted journals and immutability. `e24365c0c13f` adds scoped roles and role-permission links; `683c84b4c74c` constrains membership role keys; `c7b93d3e8669` adds platform role assignments.
+`15bbbcddabdb` creates organizations, schools, relational users, organization/school memberships, permissions, students, explicit student-account links, wallets, top-up requests, wallet transactions, chart-of-account records, journal entries and journal lines. `20261221234000` installs PostgreSQL deferred checks for balanced posted journals and immutability. `e24365c0c13f` adds scoped roles and role-permission links; `683c84b4c74c` constrains membership role keys; `c7b93d3e8669` adds platform role assignments; `e7707135743d` adds explicit user-to-student/guardian account links.
 
 Tenant-owned financial records include `school_id`; wallet/student, wallet/transaction, top-up/student, journal/line and journal/account references use composite tenant keys. Deletion of financial and identity parents is restricted rather than cascaded. Unique constraints cover per-school student numbers, references and idempotency keys. Integer currency units and check constraints prevent negative balances and invalid one-sided journal lines.
 

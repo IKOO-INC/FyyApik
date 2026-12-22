@@ -13,7 +13,7 @@ class PortalTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         app_module.DATA_FILE = Path(self.temp_dir.name) / "db.json"
-        app_module.app.config.update(TESTING=True, SECRET_KEY="test-only-secret")
+        app_module.app.config.update(TESTING=True, SECRET_KEY="test-only-secret", RELATIONAL_API_ENABLED=False)
         self.client = app_module.app.test_client()
         self.csrf = None
 
@@ -58,6 +58,10 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(migrated["topup_requests"], [])
         self.assertEqual([item["id"] for item in migrated["students"]], original_student_ids)
         self.assertEqual(len(migrated["transactions"]), original_transactions)
+
+    def test_relational_api_is_disabled_by_default(self):
+        self.assertEqual(self.client.get("/api/v1/session").status_code, 404)
+        self.assertEqual(self.client.post("/api/v1/session", json={}).status_code, 404)
 
     def test_unimplemented_routes_do_not_render_fake_success_pages(self):
         self.assertEqual(self.client.get("/absensi").status_code, 404)

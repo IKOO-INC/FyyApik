@@ -50,7 +50,7 @@ After login, `/siswa/dasboard` opens the student/nasabah dashboard. `/siswa`, `/
 
 ## Relational multi-tenant foundation (in progress)
 
-The project now includes Flask-SQLAlchemy/Alembic models for organizations, schools, users, memberships, roles/permissions, students, wallets, top-up requests, and double-entry journal records. Migrations are additive; PostgreSQL is configured through `DATABASE_URL` and the Psycopg 3 driver. Local schema commands:
+The project includes Flask-SQLAlchemy/Alembic models for organizations, schools, users, memberships, roles/permissions, student-account links, students, wallets, top-up requests, and double-entry journal records. The feature-gated `/api/v1` wallet API supports relational email/password sessions, linked student wallet reads, idempotent top-up requests, and school-admin approval. It is disabled by default and returns 404 unless `FYYAPIK_RELATIONAL_API_ENABLED=true`; enable only after provisioning verified relational users, memberships, student links and ledgers, and adding operational rate limiting/monitoring. Migrations are additive; PostgreSQL is configured through `DATABASE_URL` and the Psycopg 3 driver. Local schema commands:
 
 ```bash
 flask --app app db upgrade

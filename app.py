@@ -10,9 +10,22 @@ import uuid
 
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_migrate import Migrate
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 from werkzeug.security import check_password_hash
 
-from database import db
+from database import School, Student, StudentAccount, TopUpRequest, User, Wallet, WalletTransaction, db
+from rbac import TenantSelectionRequired, UnauthorizedTenant, accessible_school_ids, has_permission, resolve_active_school
+from wallet_service import (
+    Conflict as WalletConflict,
+    Forbidden as WalletForbidden,
+    InvalidAmount as WalletInvalidAmount,
+    LedgerConfigurationError,
+    NotFound as WalletNotFound,
+    WalletWorkflowError,
+    create_topup_request,
+    resolve_topup_request as resolve_relational_topup_request,
+)
 
 app = Flask(__name__, static_folder="public/static", static_url_path="/static")
 _is_vercel = os.environ.get("VERCEL", "").lower() in ("1", "true", "yes")
@@ -30,6 +43,7 @@ if _database_url.startswith("postgres://"):
 elif _database_url.startswith("postgresql://") and "+" not in _database_url.split(":", 1)[0]:
     _database_url = "postgresql+psycopg://" + _database_url[len("postgresql://"):]
 app.config["SQLALCHEMY_DATABASE_URI"] = _database_url
+app.config["RELATIONAL_API_ENABLED"] = os.environ.get("FYYAPIK_RELATIONAL_API_ENABLED", "").lower() in {"1", "true", "yes"}
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
 db.init_app(app)
@@ -58,6 +72,8 @@ def _csrf_token():
 
 @app.before_request
 def validate_csrf_token():
+    if request.path.startswith("/api/v1/") and not app.config.get("RELATIONAL_API_ENABLED", False):
+        abort(404)
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
         return None
     expected = session.get("_csrf_token")
@@ -71,7 +87,9 @@ def validate_csrf_token():
 
 @app.after_request
 def prevent_private_page_caching(response):
-    if (session.get("user_id") and not request.path.startswith("/static/")) or request.endpoint == "logout":
+    has_authenticated_session = bool(session.get("user_id") or session.get("relational_user_id"))
+    is_logout = request.endpoint == "logout" or (request.endpoint == "relational_session_api" and request.method == "DELETE")
+    if (has_authenticated_session and not request.path.startswith("/static/")) or is_logout:
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
@@ -709,6 +727,233 @@ def user_transactions():
 @app.route("/<path:page>")
 def missing_page(page):
     abort(404)
+
+
+def _relational_api_error(message, status):
+    return jsonify(error=message), status
+
+
+def _relational_identity(*, require_school=True):
+    user_id = session.get("relational_user_id")
+    school_id = session.get("relational_school_id")
+    if not user_id:
+        return None, None, _relational_api_error("Authentication required", 401)
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        user = sql_session.execute(select(User).where(User.id == user_id, User.status == "active")).scalar_one_or_none()
+        if user is None or session.get("relational_session_version") != user.session_version:
+            session.clear()
+            return None, None, _relational_api_error("Session is no longer valid", 401)
+    if require_school:
+        try:
+            verified_school_id = resolve_active_school(user_id, school_id)
+        except TenantSelectionRequired:
+            return None, None, _relational_api_error("School selection is required", 409)
+        except UnauthorizedTenant:
+            session.clear()
+            return None, None, _relational_api_error("No active access to this school", 403)
+        return user, verified_school_id, None
+    return user, school_id, None
+
+
+def _relational_student_link(user_id, school_id, requested_student_id=None):
+    statement = select(StudentAccount, Student, Wallet).join(
+        Student,
+        (Student.id == StudentAccount.student_id) & (Student.school_id == StudentAccount.school_id),
+    ).join(
+        Wallet,
+        (Wallet.student_id == Student.id) & (Wallet.school_id == Student.school_id),
+    ).where(
+        StudentAccount.user_id == user_id,
+        StudentAccount.school_id == school_id,
+        StudentAccount.status == "active",
+        Student.status == "active",
+        Wallet.status == "active",
+    )
+    if requested_student_id:
+        statement = statement.where(StudentAccount.student_id == requested_student_id)
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        matches = sql_session.execute(statement).all()
+    if not matches:
+        return None, None, None, _relational_api_error("No active linked student wallet found", 404)
+    if len(matches) != 1:
+        return None, None, None, _relational_api_error("Specify one linked student account", 409)
+    return (*matches[0], None)
+
+
+@app.route("/api/v1/session", methods=["GET", "POST", "DELETE"])
+def relational_session_api():
+    if request.method == "DELETE":
+        user_id = session.get("relational_user_id")
+        if user_id:
+            with Session(db.engine, expire_on_commit=False) as sql_session:
+                user = sql_session.get(User, user_id)
+                if user is not None:
+                    user.session_version += 1
+                    sql_session.commit()
+        session.clear()
+        return jsonify(authenticated=False), 200
+    if request.method == "GET":
+        user, school_id, error = _relational_identity()
+        if error:
+            return jsonify(authenticated=False, csrf_token=_csrf_token())
+        return jsonify(authenticated=True, user_id=user.id, full_name=user.full_name, school_id=school_id, csrf_token=_csrf_token())
+
+    payload = request.get_json(silent=True) or {}
+    email = payload.get("email", "")
+    password = payload.get("password", "")
+    if not isinstance(email, str) or not isinstance(password, str) or not email.strip() or not password:
+        return _relational_api_error("Email and password are required", 400)
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        user = sql_session.execute(select(User).where(User.email == email.strip().lower(), User.status == "active")).scalar_one_or_none()
+        if user is None or not check_password_hash(user.password_hash, password):
+            return _relational_api_error("Invalid credentials", 401)
+        user_id, session_version = user.id, user.session_version
+    requested_school_id = payload.get("school_id")
+    if requested_school_id is not None and not isinstance(requested_school_id, str):
+        return _relational_api_error("Invalid school selection", 400)
+    try:
+        school_id = resolve_active_school(user_id, requested_school_id)
+    except TenantSelectionRequired:
+        allowed_ids = accessible_school_ids(user_id)
+        with Session(db.engine, expire_on_commit=False) as sql_session:
+            schools = sql_session.execute(select(School.id, School.name).where(School.id.in_(allowed_ids)).order_by(School.name)).all()
+        return jsonify(error="Select one of your authorized schools", schools=[{"id": school_id, "name": name} for school_id, name in schools]), 409
+    except UnauthorizedTenant:
+        return _relational_api_error("No active access to this school", 403)
+    session.clear()
+    session.permanent = True
+    session["relational_user_id"] = user_id
+    session["relational_school_id"] = school_id
+    session["relational_session_version"] = session_version
+    return jsonify(authenticated=True, user_id=user_id, school_id=school_id, csrf_token=_csrf_token()), 200
+
+
+@app.route("/api/v1/wallet", methods=["GET"])
+def relational_wallet_api():
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    if not has_permission(user.id, school_id, "wallet.read"):
+        return _relational_api_error("Permission denied", 403)
+    requested_student_id = request.args.get("student_id")
+    account, student, wallet, error = _relational_student_link(user.id, school_id, requested_student_id)
+    if error:
+        return error
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        rows = sql_session.execute(select(WalletTransaction).where(
+            WalletTransaction.school_id == school_id,
+            WalletTransaction.wallet_id == wallet.id,
+            WalletTransaction.status == "posted",
+        ).order_by(WalletTransaction.created_at.desc()).limit(50)).scalars().all()
+        transactions = [{
+            "reference": row.reference,
+            "kind": row.kind,
+            "amount_minor": row.amount_minor,
+            "balance_before_minor": row.balance_before_minor,
+            "balance_after_minor": row.balance_after_minor,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        } for row in rows]
+    return jsonify(
+        school_id=school_id,
+        student={"id": student.id, "student_number": student.student_number, "full_name": student.full_name},
+        wallet={"currency": wallet.currency, "balance_minor": wallet.balance_minor, "status": wallet.status},
+        transactions=transactions,
+    )
+
+
+@app.route("/api/v1/wallet/topups", methods=["POST"])
+def relational_wallet_topup_create_api():
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    if not has_permission(user.id, school_id, "wallet.topup.request"):
+        return _relational_api_error("Permission denied", 403)
+    payload = request.get_json(silent=True) or {}
+    student_id = payload.get("student_id")
+    amount_minor = payload.get("amount_minor")
+    if not isinstance(student_id, str) or not student_id:
+        account, student, _wallet, link_error = _relational_student_link(user.id, school_id)
+        if link_error:
+            return link_error
+        student_id = student.id
+    else:
+        account, student, _wallet, link_error = _relational_student_link(user.id, school_id, student_id)
+        if link_error:
+            return link_error
+    try:
+        record = create_topup_request(
+            school_id=school_id,
+            student_id=student_id,
+            amount_minor=amount_minor,
+            requested_by=user.id,
+            idempotency_key=request.headers.get("Idempotency-Key", ""),
+        )
+    except WalletInvalidAmount as exc:
+        return _relational_api_error(str(exc), 400)
+    except WalletForbidden:
+        return _relational_api_error("Permission denied", 403)
+    except WalletNotFound:
+        return _relational_api_error("Student wallet not found", 404)
+    except WalletConflict as exc:
+        return _relational_api_error(str(exc), 409)
+    return jsonify(id=record.id, reference=record.reference, status=record.status, amount_minor=record.amount_minor), 201
+
+
+@app.route("/api/v1/admin/topups", methods=["GET"])
+def relational_admin_topups_api():
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    if not has_permission(user.id, school_id, "wallet.read"):
+        return _relational_api_error("Permission denied", 403)
+    status = request.args.get("status", "pending")
+    if status not in {"pending", "approved", "rejected"}:
+        return _relational_api_error("Invalid status filter", 400)
+    with Session(db.engine, expire_on_commit=False) as sql_session:
+        rows = sql_session.execute(select(TopUpRequest, Student).join(
+            Student,
+            (Student.id == TopUpRequest.student_id) & (Student.school_id == TopUpRequest.school_id),
+        ).where(TopUpRequest.school_id == school_id, TopUpRequest.status == status)
+         .order_by(TopUpRequest.created_at.desc()).limit(100)).all()
+    return jsonify(topups=[{
+        "id": item.id,
+        "reference": item.reference,
+        "student_id": student.id,
+        "student_name": student.full_name,
+        "student_number": student.student_number,
+        "amount_minor": item.amount_minor,
+        "status": item.status,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+    } for item, student in rows])
+
+
+@app.route("/api/v1/admin/topups/<request_id>/<action>", methods=["POST"])
+def relational_admin_topup_resolve_api(request_id, action):
+    user, school_id, error = _relational_identity()
+    if error:
+        return error
+    if action not in {"approve", "reject"}:
+        return _relational_api_error("Invalid action", 400)
+    if not has_permission(user.id, school_id, "wallet.topup.approve"):
+        return _relational_api_error("Permission denied", 403)
+    try:
+        record = resolve_relational_topup_request(
+            school_id=school_id,
+            request_id=request_id,
+            resolved_by=user.id,
+            approve=action == "approve",
+        )
+    except WalletForbidden:
+        return _relational_api_error("Permission denied", 403)
+    except WalletNotFound:
+        return _relational_api_error("Top-up request not found", 404)
+    except WalletConflict as exc:
+        return _relational_api_error(str(exc), 409)
+    except LedgerConfigurationError:
+        return _relational_api_error("School ledger is not configured", 503)
+    except WalletWorkflowError:
+        return _relational_api_error("Unable to process top-up request", 400)
+    return jsonify(id=record.id, reference=record.reference, status=record.status), 200
 
 
 @app.cli.command("seed-rbac")

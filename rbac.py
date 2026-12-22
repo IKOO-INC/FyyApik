@@ -90,7 +90,7 @@ ROLE_GRANTS = {
     },
     "teacher": {"students.read", "academics.read", "attendance.record", "grades.manage"},
     "cashier": {"students.read", "finance.payment.record", "wallet.read", "wallet.sale.create"},
-    "parent": {"academics.read", "wallet.read"},
+    "parent": {"academics.read", "wallet.read", "wallet.topup.request"},
     "student": {"academics.read", "wallet.read", "wallet.topup.request"},
     "foundation_owner": {"organization.finance.read", "organization.schools.manage", "finance.read", "students.read"},
     "foundation_admin": {"organization.finance.read", "organization.schools.manage", "finance.read", "students.read"},
