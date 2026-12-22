@@ -26,7 +26,7 @@ These are prototype credentials, not for a live school system. Sessions have an 
 
 ## Student/Nasabah portal
 
-After login, `/siswa/dasboard` opens the student/nasabah dashboard. `/siswa`, `/siswa/home`, `/nasabah`, and `/user` remain compatible aliases. The portal uses the existing shared application shell and responsive dashboard components.
+After login, `/siswa/dasboard` opens the student/nasabah dashboard. The dashboard now exposes visible quick links to top-up, SPP & tagihan, wallet/payment history, installments, savings, infaq, academics, profile, and school announcements; the sidebar keeps the same destinations. `/siswa/spp` opens monthly/SPP bills, while `/siswa/daftar-tagihan` provides monthly and other-bill filters. `/siswa`, `/siswa/home`, `/nasabah`, and `/user` remain compatible aliases. The portal uses the existing shared application shell and responsive dashboard components.
 
 - `/siswa/wallet`: current balance, spending limits, top-up and transaction history.
 - `/siswa/wallet/top_up`: submit a top-up request from Rp 15.000 to Rp 5.000.000. It remains pending and does not credit the wallet until an admin verifies receipt under `/admin/topup`; this is manual verification, not a payment gateway.

@@ -42,7 +42,7 @@
           <button class="side-link side-group-toggle" type="button" data-nav-group="student-finance" aria-expanded="{{ 'true' if view in ('wallet', 'topup', 'bills', 'payments', 'installments', 'savings', 'infaq') else 'false' }}"><i class="fa-solid fa-wallet"></i><span>Keuangan</span><i class="fa-solid fa-chevron-down side-chevron"></i></button>
           <div class="side-subnav {{ 'show' if view in ('wallet', 'topup', 'bills', 'payments', 'installments', 'savings', 'infaq') else '' }}" data-subnav="student-finance">
             <a class="side-sublink {{ 'active' if view in ('wallet', 'topup') else '' }}" href="/siswa/wallet">Dompet & top up</a>
-            <a class="side-sublink {{ 'active' if view == 'bills' else '' }}" href="/siswa/daftar-tagihan">Tagihan</a>
+            <a class="side-sublink {{ 'active' if view == 'bills' else '' }}" href="/siswa/daftar-tagihan">SPP & tagihan</a>
             <a class="side-sublink {{ 'active' if view in ('payments', 'installments') else '' }}" href="/siswa/riwayat-pembayaran">Pembayaran</a>
             <a class="side-sublink {{ 'active' if view == 'savings' else '' }}" href="/siswa/tabungan">Tabungan</a>
             <a class="side-sublink {{ 'active' if view == 'infaq' else '' }}" href="/siswa/infaq">Infaq</a>

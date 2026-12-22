@@ -459,6 +459,12 @@ def student_top_up():
     return _render_nasabah_page("topup")
 
 
+@app.route("/siswa/spp")
+@login_required("nasabah")
+def student_spp():
+    return redirect(url_for("student_bills", jenis="bulanan"))
+
+
 @app.route("/siswa/daftar-tagihan")
 @login_required("nasabah")
 def student_bills():
